@@ -1004,16 +1004,18 @@ report_draw <- function(series, field, label, points = character(), upper = NULL
     polygon(c(band$year, rev(band$year)), c(band$lower, rev(band$upper)) / scale, border = NA,
             col = grDevices::rgb(colour[1], colour[2], colour[3], 55, maxColorValue = 255))
   }
+  # With three or more overlaid series, plain lines read better and keep the SVG small.
+  overlay <- length(series) > 2L
   for (i in seq_along(series)) {
     rows <- series[[i]]
     lines(vapply(rows, function(row) row$year, numeric(1)),
           vapply(rows, function(row) row[[field]], numeric(1)) / scale,
-          type = if (names(series)[i] %in% points) "p" else "o",
+          type = if (names(series)[i] %in% points) "p" else if (overlay) "l" else "o",
           pch = symbols[i], cex = 0.5, col = colours[i], lty = line_types[i], lwd = 1.8)
   }
   if (!is.null(panel_title)) mtext(panel_title, side = 3, line = 2.6, cex = 0.95, font = 2)
   legend("top", names(series), col = colours, lty = ifelse(names(series) %in% points, NA, line_types),
-         pch = symbols, lwd = 1.8, ncol = min(2, length(series)), inset = c(0, -0.20),
+         pch = if (overlay) NA else symbols, lwd = 1.8, ncol = min(2, length(series)), inset = c(0, -0.20),
          bty = "n", xpd = NA, cex = 0.80)
 }
 
