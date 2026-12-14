@@ -720,16 +720,12 @@ report_assessment_effects <- function(result) {
   paste0(index_text, growth_text)
 }
 
-report_assessment_figures <- function(result, biomass = FALSE) {
+report_assessment_figures <- function(result) {
   base <- if ("Assessment A1" %in% names(result$series)) "Assessment A1" else names(result$series)[1]
   short <- sub("^Assessment ", "", base)
   report_panels({
     report_plot(result$series, "B_over_K", "Start-of-year B/K", upper = 1)
     report_difference_plot(result$series, "B_over_K", paste0("B/K difference from ", short, " (%)"), base)
-  })
-  if (biomass && all(vapply(result$series, report_has, logical(1), "biomass_t"))) report_panels({
-    report_draw(result$series, "biomass_t", "Start-of-year biomass (t)")
-    report_difference_plot(result$series, "biomass_t", paste0("Biomass difference from ", short, " (%)"), base)
   })
 }
 
@@ -902,7 +898,7 @@ report_full_view <- function(job, result, record) {
     report_section("2 Methods")
     report_p("Schaefer surplus-production model with annual steps. Biomass starts at carrying capacity K. Only K is estimated, by least squares on the log index; catchability q follows directly from K. The intrinsic growth rate r is fixed in each case. Index B assumes 1% a year effort creep, so it declines faster than index A.")
     report_section("3 Results")
-    report_assessment_figures(result, biomass = TRUE)
+    report_assessment_figures(result)
     report_assessment_table(result)
     report_p("MSY is rK/4. Percent columns compare each case with A1. ", report_assessment_effects(result))
     report_checks(record, check)
