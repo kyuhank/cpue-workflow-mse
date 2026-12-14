@@ -55,12 +55,6 @@ report_column <- function(values) {
   list(text = text, numeric = TRUE)
 }
 
-report_fields <- function(value, fields) {
-  present <- intersect(names(fields), names(value))
-  if (!length(present)) return(invisible(NULL))
-  report_table(lapply(present, function(field) list(item = fields[[field]], value = value[[field]])),
-               c(item = "Item", value = "Value"))
-}
 
 report_has <- function(rows, field) {
   length(rows) > 0L && all(vapply(rows, function(row) {
@@ -729,13 +723,6 @@ report_assessment_figures <- function(result) {
   })
 }
 
-report_assessment_rows <- function(result) {
-  lapply(result$diagnostics, function(row) {
-    series <- result$series[[row$case]]
-    list(case = row$case, r = row$r, K = signif(row$K, 4),
-         final_B_over_K = if (length(series)) tail(series, 1)[[1]]$B_over_K else NULL)
-  })
-}
 
 report_assessment_range <- function(result) {
   K <- unlist(lapply(result$diagnostics, `[[`, "K"))
@@ -1004,8 +991,9 @@ report_draw <- function(series, field, label, points = character(), upper = NULL
     polygon(c(band$year, rev(band$year)), c(band$lower, rev(band$upper)) / scale, border = NA,
             col = grDevices::rgb(colour[1], colour[2], colour[3], 55, maxColorValue = 255))
   }
-  # With three or more overlaid series, plain lines read better and keep the SVG small.
-  overlay <- length(series) > 2L
+  # Fitted lines next to observed points, or three or more overlaid series, read
+  # better as plain lines (and keep the SVG small).
+  overlay <- length(series) > 2L || length(points) > 0L
   for (i in seq_along(series)) {
     rows <- series[[i]]
     lines(vapply(rows, function(row) row$year, numeric(1)),
@@ -1015,7 +1003,7 @@ report_draw <- function(series, field, label, points = character(), upper = NULL
   }
   if (!is.null(panel_title)) mtext(panel_title, side = 3, line = 2.6, cex = 0.95, font = 2)
   legend("top", names(series), col = colours, lty = ifelse(names(series) %in% points, NA, line_types),
-         pch = if (overlay) NA else symbols, lwd = 1.8, ncol = min(2, length(series)), inset = c(0, -0.20),
+         pch = if (overlay) ifelse(names(series) %in% points, symbols, NA) else symbols, lwd = 1.8, ncol = min(2, length(series)), inset = c(0, -0.20),
          bty = "n", xpd = NA, cex = 0.80)
 }
 
