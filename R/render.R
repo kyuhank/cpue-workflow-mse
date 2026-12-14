@@ -560,7 +560,6 @@ report_mse_rule_text <- function(rule, name, description, assumptions, reference
 }
 
 report_mse_tradeoff_table <- function(metrics, assumptions = list()) {
-  threshold <- if (is.null(assumptions$depletion_threshold)) "limit" else report_scalar(assumptions$depletion_threshold)
   rows <- lapply(metrics, function(row) {
     values <- list(name = row$name, mean_catch_t = row$mean_catch_t, median_catch_t = row$median_catch_t,
       catch_change_percent = row$catch_change_percent,
@@ -568,16 +567,16 @@ report_mse_tradeoff_table <- function(metrics, assumptions = list()) {
       final_B_over_K = row$final_B_over_K)
     lapply(values, function(value) if (is.numeric(value)) report_number(value, 3) else value)
   })
-  columns <- c(name = "Rule", mean_catch_t = "Mean catch (t/y)", median_catch_t = "Median catch (t/y)",
-    catch_change_percent = "Catch variability (%)", above = paste0("Above ", threshold, " every year (%)"), final_B_over_K = "Final B/K")
+  columns <- c(name = "Rule", mean_catch_t = "Mean catch (t/y)", median_catch_t = "Median (t/y)",
+    catch_change_percent = "Change (%)", above = "Above limit (%)", final_B_over_K = "Final B/K")
   columns <- columns[vapply(names(columns), function(field) any(vapply(rows, function(row) !is.null(row[[field]]), logical(1))), logical(1))]
   report_table(rows, columns)
 }
 
 report_mse_reading <- function(assumptions) {
   threshold <- report_scalar(assumptions$depletion_threshold %||% "the limit")
-  report_p("*Reading the table:* mean and median catch are per year, across trials. Catch variability is the total year-to-year change in catch as a percentage of total catch. ",
-    "Above ", threshold, " every year is the share of trials in which B/K never fell below the limit reference point of ", threshold,
+  report_p("*Reading the table:* mean and median catch are per year, across trials. Change is the total year-to-year change in catch as a percentage of total catch, ",
+    "a measure of catch variability. Above limit is the share of trials in which B/K never fell below the limit reference point of ", threshold,
     ". Final B/K is the median in the last trial year.")
 }
 
