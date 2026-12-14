@@ -21,8 +21,8 @@ format:
     include-in-header:
       text: |
         #set page(background: image("report-watermark.svg", width: 100%, height: 100%), header: align(right, text(size: 7pt, weight: "bold", tracking: 0.8pt, fill: rgb("#a6442e"), "DEMONSTRATION – NOT FOR MANAGEMENT USE")))
-        #set text(fill: rgb("#243649"))
-        #set par(leading: 0.62em)
+        #set text(fill: rgb("#243649"), hyphenate: false)
+        #set par(leading: 0.62em, justify: false)
         #show link: set text(fill: rgb("#17688a"))
 knitr:
   opts_chunk:
