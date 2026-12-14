@@ -372,12 +372,14 @@ report_cpue_method <- function(analyses) {
     "The relative index passed to assessment equals 1 in its first year", if (!is.null(reference)) paste0(" (", reference, ")") else "", ".")
   creep <- vapply(analyses, function(x) if (is.numeric(x$effort_creep_per_year)) x$effort_creep_per_year else 0, numeric(1))
   if (any(creep > 0)) {
-    reference_year <- analyses[[which(creep > 0)[1]]]$effort_creep_reference_year
+    chosen <- analyses[[which(creep > 0)[1]]]
+    rate <- max(creep); reference_year <- chosen$effort_creep_reference_year
+    last_year <- if (report_has(chosen$series, "year")) tail(chosen$series, 1)[[1]]$year else NULL
     report_p(if (length(analyses) > 1L) paste0("Index ", paste(sub("CPUE analysis ", "", names(analyses)[creep > 0], fixed = TRUE), collapse = ", "), " assumes ") else "This index assumes ",
-      "effort creep of ", report_number(100 * max(creep)), "% a year: each hook is taken to fish ", report_number(100 * max(creep)),
-      "% better than a hook a year earlier, so hooks in year y count as ", report_number(1 + max(creep)), "^(y − ", reference_year %||% "first year",
-      ") hooks, and its standardised CPUE is per 1,000 hooks of ", reference_year %||% "first-year", " fishing power. The rate is assumed, not estimated; it makes the index fall about ",
-      report_number(100 * max(creep)), "% a year faster than it would without creep.")
+      "effort creep of ", report_number(100 * rate), "% a year: each hook is taken to catch ", report_number(100 * rate), "% more than a hook set a year earlier",
+      if (is.numeric(reference_year) && is.numeric(last_year)) paste0(", so a hook in ", last_year, " counts as ", report_fixed((1 + rate)^(last_year - reference_year)),
+        " hooks of ", reference_year, ". Its standardised CPUE is per 1,000 hooks of ", reference_year, " fishing power") else "",
+      ". The rate is assumed, not estimated; it makes the index fall about ", report_number(100 * rate), "% a year faster than it would without creep.")
   }
   thresholds <- vapply(analyses, function(x) if (is.null(x$min_hooks)) 0 else x$min_hooks, numeric(1))
   if (any(thresholds > 0)) {
@@ -619,8 +621,10 @@ report_mse_rule_view <- function(result, record) {
   report_mse_tradeoff_table(list(metrics), assumptions)
   m <- result$metrics
   if (!is.null(m$final_B_over_K)) report_p("Median B/K in the final year is ", report_fixed(m$final_B_over_K), ". ",
-    report_number(m$below_threshold_percent), "% of trials fall below B/K = ", report_scalar(assumptions$depletion_threshold),
-    " in at least one year. Mean catch is ", report_tonnes(m$mean_catch_t), " a year.")
+    if (round(m$below_threshold_percent) > 0) paste0("In ", report_number(round(m$below_threshold_percent)), "% of trials B/K falls below ",
+      report_scalar(assumptions$depletion_threshold), " in at least one year.")
+    else paste0("B/K stays above ", report_scalar(assumptions$depletion_threshold), " in every trial."),
+    " Mean catch is ", report_tonnes(m$mean_catch_t), " a year.")
   report_mse_reading(assumptions)
   report_checks(record, report_mse_boundary(result))
   report_p("These are illustrative trials with simplified cases and errors; the trial fractions are not calibrated management risks.")
@@ -706,25 +710,25 @@ report_assessment_effects <- function(result) {
   if (!length(a1) || !length(b1)) return("")
   a1 <- a1[[1]]; b1 <- b1[[1]]
   year <- tail(result$series[["Assessment A1"]], 1)[[1]]$year
-  index_text <- paste0("With r = ", report_number(a1$r), ", index B gives K ", abs(as.numeric(report_percent(b1$K, a1$K))), "% ",
-    if (b1$K < a1$K) "lower" else "higher", " than index A, and B/K in ", year, " of ", report_fixed(status("Assessment B1")),
+  index_text <- paste0("With r = ", report_number(a1$r), ", index B gives a K ", abs(as.numeric(report_percent(b1$K, a1$K))), "% ",
+    if (b1$K < a1$K) "lower" else "higher", " than index A and a ", year, " B/K of ", report_fixed(status("Assessment B1")),
     " against ", report_fixed(status("Assessment A1")), ".")
   growth_text <- if (length(a2)) {
     a2 <- a2[[1]]
     paste0(" Raising r from ", report_number(a1$r), " to ", report_number(a2$r), " lowers K by ", abs(as.numeric(report_percent(a2$K, a1$K))),
-           "% but changes B/K in ", year, " by only ", report_fixed(abs(status("Assessment A2") - status("Assessment A1"))), ".")
+           "% but changes ", year, " B/K by only ", report_fixed(abs(status("Assessment A2") - status("Assessment A1"))), ".")
   } else ""
   paste0(index_text, growth_text)
 }
 
-report_assessment_figures <- function(result) {
+report_assessment_figures <- function(result, biomass = FALSE) {
   base <- if ("Assessment A1" %in% names(result$series)) "Assessment A1" else names(result$series)[1]
   short <- sub("^Assessment ", "", base)
   report_panels({
     report_plot(result$series, "B_over_K", "Start-of-year B/K", upper = 1)
     report_difference_plot(result$series, "B_over_K", paste0("B/K difference from ", short, " (%)"), base)
   })
-  if (all(vapply(result$series, report_has, logical(1), "biomass_t"))) report_panels({
+  if (biomass && all(vapply(result$series, report_has, logical(1), "biomass_t"))) report_panels({
     report_draw(result$series, "biomass_t", "Start-of-year biomass (t)")
     report_difference_plot(result$series, "biomass_t", paste0("Biomass difference from ", short, " (%)"), base)
   })
@@ -766,9 +770,13 @@ report_mse_tradeoff <- function(metrics, assumptions = list()) {
     if (which.min(status) == most) paste0(" but leaves the stock lowest (final B/K ", report_fixed(status[most]), ").") else ".")
   second <- if (safest != most) paste0(" ", names[safest], " leaves the stock highest (final B/K ", report_fixed(status[safest]), ") for ",
     report_number(round(100 * (1 - catch[safest] / catch[most]))), "% less catch.") else ""
-  third <- if (!anyNA(change)) paste0(" ", names[which.min(change)], " has the steadiest catches",
-    if (!anyNA(low) && max(low) > 0) paste0(", and ", names[which.max(low)], " has the most trials that fall below B/K = ", threshold, " (", report_number(max(low)), "%).")
-    else paste0("; no rule lets B/K fall below ", threshold, " in any trial.")) else ""
+  steady <- if (anyNA(change)) NA_integer_ else which.min(change)
+  worst <- if (anyNA(low)) NA_integer_ else which.max(low)
+  third <- if (is.na(steady)) "" else if (!is.na(worst) && low[worst] > 0 && worst == steady)
+    paste0(" ", names[steady], " also has the steadiest catches, but in ", report_number(round(low[worst])), "% of trials B/K falls below ", threshold, " at least once.")
+  else if (!is.na(worst) && low[worst] > 0)
+    paste0(" ", names[steady], " has the steadiest catches; under ", names[worst], " B/K falls below ", threshold, " at least once in ", report_number(round(low[worst])), "% of trials.")
+  else paste0(" ", names[steady], " has the steadiest catches; no rule lets B/K fall below ", threshold, " in any trial.")
   paste0(first, second, third)
 }
 
@@ -789,7 +797,7 @@ report_summary_view <- function(job, result, record) {
     report_section("Results")
     report_assessment_figures(result)
     report_assessment_table(result)
-    report_p("MSY is rK/4 for the Schaefer model. Percent columns compare each case with A1; the right-hand panels show the same comparison year by year. ",
+    report_p("MSY is rK/4 for the Schaefer model. Percent columns compare each case with A1; the right-hand panel shows the B/K comparison year by year. ",
              report_assessment_effects(result))
     report_checks(record, report_assessment_checks(result))
     report_next("All four fits go to the management trials. The assessment report sets out the methods and results.")
@@ -895,7 +903,7 @@ report_full_view <- function(job, result, record) {
     report_section("2 Methods")
     report_p("Schaefer surplus-production model with annual steps. Biomass starts at carrying capacity K. Only K is estimated, by least squares on the log index; catchability q follows directly from K. The intrinsic growth rate r is fixed in each case. Index B assumes 1% a year effort creep, so it declines faster than index A.")
     report_section("3 Results")
-    report_assessment_figures(result)
+    report_assessment_figures(result, biomass = TRUE)
     report_assessment_table(result)
     report_p("MSY is rK/4. Percent columns compare each case with A1. ", report_assessment_effects(result))
     report_checks(record, check)
