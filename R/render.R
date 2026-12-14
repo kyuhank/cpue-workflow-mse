@@ -552,8 +552,8 @@ report_mse_rule_view <- function(result, record) {
   report_p("Test the ", tolower(result$name %||% "rule"), if (!is.null(result$description)) paste0(": ", report_lower_first(result$description)) else ".")
   report_section("Method")
   report_p(if (!is.null(result$metrics$trials)) paste0(result$metrics$trials, " trials") else "Trials", if (!is.null(assumptions$years)) paste0(" over ", assumptions$years, " years") else "",
-    ", using the shared cases and errors from Prepare MSE. ",
-    if (!is.null(assumptions$maximum_harvest_rate)) paste0("Catch never takes more than ", 100 * assumptions$maximum_harvest_rate, "% of the biomass at the start of a year. ") else "",
+    ", using the same saved errors and cases from Prepare MSE. ",
+    if (!is.null(assumptions$maximum_harvest_rate)) paste0("Each year's catch is capped at ", 100 * assumptions$maximum_harvest_rate, "% of starting biomass. ") else "",
     "No assessment is refitted during the trials.")
   report_section("Results")
   report_mse_plots(result, setNames(list(result$series), result$name))
@@ -564,7 +564,7 @@ report_mse_rule_view <- function(result, record) {
     " in at least one year. Mean catch is ", report_tonnes(m$mean_catch_t), " per year.")
   report_mse_reading(assumptions)
   report_checks(record, report_mse_boundary(result))
-  report_p("These are illustrative trials with simplified cases and errors; the percentages are not calibrated management risks.")
+  report_p("These are illustrative trials with simplified cases and errors; the trial fractions are not calibrated management risks.")
   report_next("The results go to the MSE summary, which compares the three rules.")
 }
 
@@ -778,8 +778,8 @@ report_full_view <- function(job, result, record) {
       "The trials show the trade-off between catch and stock status; they are not advice."), numbered = TRUE)
     report_section("1 Trials")
     report_p("Each rule starts from the four fitted assessment cases", if (length(assumptions$scenarios)) paste0(", under ", report_words(length(assumptions$scenarios)), " growth scenarios") else "",
-      ". Every rule faces the same random errors in growth and in the observed index. ",
-      if (!is.null(assumptions$maximum_harvest_rate)) paste0("Catch never takes more than ", 100 * assumptions$maximum_harvest_rate, "% of the biomass at the start of a year. ") else "",
+      ". All rules use the same saved errors and cases, so differences come from the rules alone. ",
+      if (!is.null(assumptions$maximum_harvest_rate)) paste0("Each year's catch is capped at ", 100 * assumptions$maximum_harvest_rate, "% of starting biomass. ") else "",
       "No assessment is refitted during the trials.")
     report_section("2 Harvest rules")
     rules <- result$rules
@@ -792,7 +792,7 @@ report_full_view <- function(job, result, record) {
     report_mse_reading(assumptions)
     report_checks(record, report_mse_boundary(result))
     report_section("4 Limitations")
-    report_p("The trials use a simple teaching model with made-up error levels. The four cases are not weighted by how likely they are, and the percentages are not calibrated risks.")
+    report_p("The trials use a simple teaching model with made-up error levels. The four cases are not weighted by how likely they are, and the trial fractions are not calibrated management risks.")
     report_section("5 Handover")
     report_box("Handover", c("These results are for discussing how harvest rules can be compared.",
       "Checksums of every input and output are in the run record.",
