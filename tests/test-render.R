@@ -19,7 +19,7 @@ lines <- function(x, y, ...) {
 }
 figure <- tempfile(fileext = ".pdf")
 grDevices::pdf(figure, width = 8, height = 3.2)
-record <- list(owner = "Fixture CPUE analyst", run_id = "Run 003", snapshot = 2003,
+record <- list(owner = "Fixture CPUE analyst", run_id = "Run 03 (round 1)", snapshot = 2003,
   title = "Fixture job title", data_source = list(provider = "Fixture provider"),
   inputs = list(upstream = list(title = "Fixture upstream job", owner = "Fixture data analyst", run_id = "Run 001")),
   source = list(repository = "https://example.test/coordinator", commit = strrep("a", 40)),
@@ -189,18 +189,18 @@ for (value in c(record$owner, record$title, record$inputs$upstream$title,
                 record$inputs$upstream$owner, record$inputs$upstream$run_id)) {
   stopifnot(grepl(value, text, fixed = TRUE))
 }
-stopifnot(!grepl("Run completed without errors", text, fixed = TRUE))
+stopifnot(!grepl("calculation finished without errors", text, fixed = TRUE))
 finished <- record; finished$execution <- list(calculation = list(exit_code = 0L))
-stopifnot(grepl("Run completed without errors", render("cpue_a", c(list(series = rows), analysis), finished), fixed = TRUE))
+stopifnot(grepl("calculation finished without errors", render("cpue_a", c(list(series = rows), analysis), finished), fixed = TRUE))
 failed <- finished; failed$execution$calculation$exit_code <- 1L
-stopifnot(!grepl("Run completed without errors", render("cpue_a", c(list(series = rows), analysis), failed), fixed = TRUE))
+stopifnot(!grepl("calculation finished without errors", render("cpue_a", c(list(series = rows), analysis), failed), fixed = TRUE))
 legacy <- record; legacy$title <- legacy$owner <- NULL
 legacy$inputs <- list(old_parent_key = list(run_id = "Run 001"))
 old <- render("cpue_a", c(list(series = rows), analysis), legacy)
 stopifnot(grepl("old parent key", old, fixed = TRUE), grepl("Run 001", old, fixed = TRUE),
           !grepl(record$owner, old, fixed = TRUE),
           !grepl(record$inputs$upstream$owner, old, fixed = TRUE),
-          !grepl("Run completed without errors", old, fixed = TRUE))
+          !grepl("calculation finished without errors", old, fixed = TRUE))
 record$data_source <- list(provider = "Fixture provider", cpue_scope = "Fiji fleet; six strata",
   sources = list(list(url = "https://www.wcpfc.int/fixture")))
 stopifnot(grepl(record$data_source$cpue_scope, render("cpue_a", c(list(series = rows), analysis)), fixed = TRUE),
@@ -231,32 +231,50 @@ local({
   stopifnot(grepl("[Saved results](report-data.json)", html_footer, fixed = TRUE),
             grepl("[Run record](record.json)", html_footer, fixed = TRUE))
 })
-# One-page note layout: header band, purpose, checks line, inputs line and record footer.
+# Each kind of page has its own title block: data step, analysis note, comparison note, stage report.
 local({
   previous <- knitr::opts_knit$get("rmarkdown.pandoc.to")
   on.exit(knitr::opts_knit$set(rmarkdown.pandoc.to = previous))
+  kinds <- list(data = list("submission", list(sets = observations, catch = catch_rows)),
+    analysis = list("cpue_a", c(list(series = rows), analysis)), summary = list("cpue_summary", cpue),
+    report = list("cpue_report", cpue))
+  stopifnot(identical(vapply(c("qc", "prepare_b", "mse_buffered", "assessment_summary", "mse_report"), report_kind, character(1)),
+                      c(qc = "data", prepare_b = "analysis", mse_buffered = "analysis", assessment_summary = "summary", mse_report = "report")))
   for (to in c("html", "typst")) {
     knitr::opts_knit$set(rmarkdown.pandoc.to = to)
-    note <- paste(capture.output(report_result_view("cpue_a", c(list(series = rows), analysis), finished)), collapse = "\n")
-    band <- if (to == "html") '<header class="report-band"><h1>' else '#block(width: 100%, fill: rgb("#eef3f6")'
-    footer <- if (to == "html") '<footer class="report-record">' else '#set text(size: 7.5pt'
-    stopifnot(grepl(band, note, fixed = TRUE), grepl(footer, note, fixed = TRUE),
-      grepl(report_purposes[["cpue_a"]], note, fixed = TRUE), grepl("**Checks:** Run completed without errors", note, fixed = TRUE),
-      grepl("**Inputs used:** Fixture upstream job (Fixture data analyst, Run 001)", note, fixed = TRUE),
-      regexpr(band, note, fixed = TRUE) < regexpr("**Checks:**", note, fixed = TRUE),
-      regexpr("**Inputs used:**", note, fixed = TRUE) < regexpr(footer, note, fixed = TRUE))
+    labels <- character()
+    for (kind in names(kinds)) {
+      job <- kinds[[kind]][[1]]
+      view <- if (kind == "report") report_full_view else report_result_view
+      note <- paste(capture.output(view(job, kinds[[kind]][[2]], finished)), collapse = "\n")
+      head <- if (to == "html") paste0('class="report-head kind-', kind, '"') else report_typst_string(report_kinds[[kind]]$label)
+      if (kind == "report" && to == "typst") head <- "STAGE REPORT \u00b7 CPUE TEAM TO ASSESSMENT TEAM"
+      footer <- if (to == "html") '<footer class="report-record">' else '#set text(size: 7.5pt'
+      checks <- regexpr("## (Checks|[0-9] Results)", note)
+      stopifnot(grepl(head, note, fixed = TRUE), grepl(footer, note, fixed = TRUE), grepl(finished$run_id, note, fixed = TRUE),
+        grepl("calculation finished without errors", note, fixed = TRUE),
+        grepl("*Inputs:* Fixture upstream job (Fixture data analyst, Run 001)", note, fixed = TRUE),
+        regexpr(head, note, fixed = TRUE) < checks, checks > 0,
+        regexpr("*Inputs:*", note, fixed = TRUE) < regexpr(footer, note, fixed = TRUE))
+      if (kind == "report") stopifnot(grepl("Key results", note, fixed = TRUE), grepl("Handover to the assessment team", note, fixed = TRUE),
+                                      grepl("not for management use", note, fixed = TRUE))
+      else stopifnot(grepl("## Purpose", note, fixed = TRUE), grepl("## Next step", note, fixed = TRUE))
+      labels <- c(labels, report_kinds[[kind]]$label)
+    }
+    stopifnot(!anyDuplicated(labels))
   }
 })
 # Every report source carries the watermark in both the HTML and the PDF view.
-mark <- "DEMONSTRATION - teaching models, public aggregated data, not stock advice"
+mark <- "DEMONSTRATION \u2013 not for management use"
 stopifnot(identical(report_watermark, mark))
 for (source in c("reports/results.qmd", Sys.glob(file.path(root, "jobs/*/report.qmd")))) {
   text <- paste(readLines(if (file.exists(source)) source else file.path(root, source), warn = FALSE), collapse = "\n")
   stopifnot(grepl(paste0('body::before { content: "', mark, '"'), text, fixed = TRUE),
             grepl('#set page(background: image("report-watermark.svg"', text, fixed = TRUE),
+            grepl("DEMONSTRATION \u2013 NOT FOR MANAGEMENT USE", text, fixed = TRUE),
             grepl("report_watermark_file()", text, fixed = TRUE))
 }
 grDevices::dev.off()
 stopifnot(file.info(figure)$size > 1000)
 unlink(figure)
-cat("PASS: 22 saved-result views; exact saved values and plotted units; nominal/standardised styles; aligned comparison axes; numerical review flags; actual analyst/input/run identity; conditional run-completed claim; watermark and one-page note layout; unchanged fixtures.\n")
+cat("PASS: 22 saved-result views; exact saved values and plotted units; nominal/standardised styles; aligned comparison axes; numerical review flags; actual analyst/input/run identity; conditional run-completed claim; watermark on every page; distinct data, analysis, comparison and stage-report layouts; unchanged fixtures.\n")
