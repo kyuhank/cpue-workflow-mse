@@ -144,6 +144,7 @@ mse_trial <- function(model, rule, scenario, assumptions, errors) {
 
 mse_metrics <- function(trials) {
   list(trials = length(trials), mean_catch_t = mean(rows_values(trials, "mean_catch_t")),
+       median_catch_t = stats::median(rows_values(trials, "mean_catch_t")),
        final_B_over_K = stats::median(rows_values(trials, "final_B_over_K")),
        below_threshold_percent = 100 * mean(rows_values(trials, "below_threshold")),
        catch_change_percent = mean(rows_values(trials, "catch_change_percent")),
@@ -157,6 +158,17 @@ mse_annual <- function(paths) {
     rows <- lapply(paths, function(path) path[[year]])
     values <- setNames(lapply(fields, function(field) stats::median(rows_values(rows, field))), fields)
     c(list(year = rows[[1]]$year), values)
+  })
+}
+
+# Spread across all trials each year: the 10th and 90th percentiles of catch and end-year B/K.
+mse_bands <- function(paths) {
+  lapply(seq_along(paths[[1]]), function(year) {
+    rows <- lapply(paths, function(path) path[[year]])
+    band <- function(field) unname(stats::quantile(rows_values(rows, field), c(0.1, 0.9), type = 7))
+    catch <- band("catch_t"); status <- band("B_over_K")
+    list(year = rows[[1]]$year, catch_t_p10 = catch[1], catch_t_p90 = catch[2],
+         B_over_K_p10 = status[1], B_over_K_p90 = status[2])
   })
 }
 
@@ -209,7 +221,7 @@ mse_simulate <- function(prepared, rule, buffer = NULL) {
     100 * rule_settings$buffer, 100 * assumptions$annual_change_limit)
   list(rule = rule, name = MSE_RULES[[rule]]$name, description = description,
        rule_settings = rule_settings, assumptions = assumptions,
-       metrics = mse_metrics(trials), series = annual, scenarios = scenarios, cases = cases,
+       metrics = mse_metrics(trials), series = annual, bands = mse_bands(paths), scenarios = scenarios, cases = cases,
        trials = trials, example = example, operating_models = prepared$operating_models,
        error_streams = prepared$error_streams, limitations = prepared$limitations,
        scope = prepared$scope,
