@@ -16,14 +16,43 @@ report_table <- function(rows, columns = NULL, limit = NULL) {
     columns <- setNames(gsub("_", " ", fields), fields)
   }
   if (!is.null(limit)) rows <- head(rows, limit)
-  values <- lapply(names(columns), function(field) {
-    vapply(rows, function(row) report_scalar(row[[field]]), character(1))
-  })
+  columns_values <- lapply(names(columns), function(field) report_column(lapply(rows, `[[`, field)))
+  values <- lapply(columns_values, `[[`, "text")
+  align <- vapply(columns_values, function(column) if (column$numeric) "r" else "l", character(1))
   frame <- as.data.frame(setNames(values, unname(columns)), check.names = FALSE,
                          stringsAsFactors = FALSE)
   cat(as.character(knitr::kable(frame, format = if (knitr::is_html_output()) "html" else "pipe",
-                                row.names = FALSE)), sep = "\n")
+                                row.names = FALSE, align = align)), sep = "\n")
   cat("\n\n")
+}
+
+# One table column as text. Numbers share one number of decimals (about three
+# significant figures for the largest value) and are right-aligned.
+report_column <- function(values) {
+  number <- vapply(values, function(value) is.numeric(value) && length(value) == 1L && is.finite(value), logical(1))
+  empty <- vapply(values, is.null, logical(1))
+  text <- vapply(values, report_scalar, character(1))
+  plain <- grepl("^-?[0-9]+(\\.[0-9]+)?$", text)
+  if (any(!empty) && all(plain | empty)) {
+    # Numbers saved as plain text (no thousands separators) are formatted as numbers.
+    values[plain] <- as.list(as.numeric(text[plain])); number <- plain
+  }
+  if (!any(number) || !all(number | empty)) {
+    numeric_text <- all(grepl("^-?[0-9][0-9,]*(\\.[0-9]+)?%?$", text[!empty])) && any(!empty)
+    return(list(text = text, numeric = numeric_text))
+  }
+  x <- unlist(values[number])
+  if (all(x == round(x)) && max(abs(x)) < 1e15) {
+    digits <- 0L
+  } else {
+    largest <- max(abs(x))
+    digits <- if (largest == 0) 0L else as.integer(min(4, max(0, 2 - floor(log10(largest)))))
+  }
+  # Drop decimals that are zero in every row (0.250, 0.300 -> 0.25, 0.30).
+  while (digits > 0L && all(abs(x * 10^(digits - 1L) - round(x * 10^(digits - 1L))) < 1e-9)) digits <- digits - 1L
+  big <- if (digits == 0L && any(abs(x) >= 10000)) "," else ""
+  text[number] <- formatC(x, format = "f", digits = digits, big.mark = big)
+  list(text = text, numeric = TRUE)
 }
 
 report_fields <- function(value, fields) {
@@ -78,6 +107,11 @@ report_watermark_file <- function(path = "report-watermark.svg") {
   graphics::plot.new()
   graphics::text(0.5, 0.5, report_watermark, srt = 55, font = 2, cex = 2.3,
                  col = grDevices::rgb(166, 68, 46, 40, maxColorValue = 255))
+  grDevices::dev.off()
+  on.exit()
+  # One decimal (0.1 pt) is ample for the glyph outlines and keeps every PDF smaller.
+  svg <- readLines(path, warn = FALSE)
+  writeLines(gsub("(-?[0-9]+\\.[0-9])[0-9]+", "\\1", svg), path)
   invisible(path)
 }
 
@@ -566,8 +600,8 @@ report_cpue_compare <- function(series) {
 report_assessment_rows <- function(result) {
   lapply(result$diagnostics, function(row) {
     series <- result$series[[row$case]]
-    list(case = row$case, r = report_number(row$r), K = report_number(row$K),
-         final_B_over_K = if (length(series)) report_number(tail(series, 1)[[1]]$B_over_K) else NULL)
+    list(case = row$case, r = row$r, K = signif(row$K, 4),
+         final_B_over_K = if (length(series)) tail(series, 1)[[1]]$B_over_K else NULL)
   })
 }
 
@@ -897,7 +931,7 @@ report_record <- function(record) {
              typst = '#block(above: 12pt, width: 100%, stroke: (top: 0.5pt + rgb("#dce3e8")), inset: (top: 5pt))[\n#set text(size: 7.5pt, fill: rgb("#7a8794"))')
   links <- if (report_is_html()) {
     c("[Saved results](report-data.json)", "[Run record](record.json)")
-  } else "Saved files: `report-data.json` · `record.json`"
+  } else "Saved files: report-data.json · record.json"
   for (field in c("analysis_source", "source")) {
     source <- record[[field]]
     if (!is.null(source$repository) && !is.null(source$commit)) {

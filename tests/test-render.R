@@ -222,8 +222,8 @@ local({
   on.exit(knitr::opts_knit$set(rmarkdown.pandoc.to = previous))
   knitr::opts_knit$set(rmarkdown.pandoc.to = "typst")
   pdf_footer <- paste(capture.output(report_record(record)), collapse = "\n")
-  stopifnot(grepl("`report-data.json`", pdf_footer, fixed = TRUE),
-            grepl("`record.json`", pdf_footer, fixed = TRUE),
+  stopifnot(grepl("Saved files: report-data.json · record.json", pdf_footer, fixed = TRUE),
+            !grepl("`record.json`", pdf_footer, fixed = TRUE),
             !grepl("](report-data.json)", pdf_footer, fixed = TRUE),
             !grepl("](record.json)", pdf_footer, fixed = TRUE))
   knitr::opts_knit$set(rmarkdown.pandoc.to = "html")
