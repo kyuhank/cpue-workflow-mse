@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "baseline_repository": "https://github.com/kyuhank/fisheries-workflow-demo",
+  "baseline_repository": "https://github.com/kyuhank/cpue-workflow-demo",
   "baseline_commit": "b6dc067d5346d3809edf0ad66a0f6c7e7d07ce93",
   "jobs": [
     "mse_prepare",
@@ -19,14 +19,14 @@
   "dependencies": [
     {
       "path": "R/common.R",
-      "repository": "https://github.com/kyuhank/fisheries-workflow-demo",
+      "repository": "https://github.com/kyuhank/cpue-workflow-demo",
       "commit": "0182140326a748a5eae848e9a1e7e568d65bc337",
       "source_path": "workflow/r/common.R",
       "sha256": "4befb1217f341840864249e30182819e3452c685dd30267c0f6bb7f3870b912d"
     },
     {
       "path": "R/assessment-recurrence.R",
-      "repository": "https://github.com/kyuhank/fisheries-workflow-assessment-demo",
+      "repository": "https://github.com/kyuhank/cpue-workflow-assessment",
       "commit": "0e29121cd0807fb8e058025529c10670befaf702",
       "source_path": "R/assessment.R",
       "source_lines": "1-9",

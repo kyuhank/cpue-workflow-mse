@@ -2,7 +2,7 @@
 
 These six jobs prepare common future trials, test constant catch, an index rule
 and a buffered rule, then compare their catch, biomass and catch stability.
-The [coordinator](https://github.com/kyuhank/fisheries-workflow-demo) loads an exact
+The [coordinator](https://github.com/kyuhank/cpue-workflow-demo) loads an exact
 source revision and preserves each producing record.
 
 The fitted Schaefer cases are teaching inputs. In the public-data example they

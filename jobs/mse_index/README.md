@@ -6,7 +6,7 @@ Test advice proportional to the three-year mean observed abundance index in the 
 
 **Inputs:** Stocks, scenarios and saved `error_streams` in `runs/mse_prepare/output.json`.
 
-**From:** [Prepare MSE (`mse_prepare`)](https://github.com/kyuhank/fisheries-workflow-mse-demo/tree/main/jobs/mse_prepare).
+**From:** [Prepare MSE (`mse_prepare`)](https://github.com/kyuhank/cpue-workflow-mse/tree/main/jobs/mse_prepare).
 
 **Settings:** No job-specific settings (`{}`).
 
@@ -22,4 +22,4 @@ make run JOB=mse_index CONTEXT=/absolute/context.json OUT=/absolute/result
 library and writes `response.json` with `result` and `effects`. See the
 [job guide](../README.md) for context fields, runtime selection and saved-result rendering.
 
-[Saved report](https://kyuhank.github.io/fisheries-workflow-demo/example/mse_index/report.html) · [Run record](https://kyuhank.github.io/fisheries-workflow-demo/example/mse_index/record.json)
+[Saved report](https://kyuhank.github.io/cpue-workflow-demo/example/mse_index/report.html) · [Run record](https://kyuhank.github.io/cpue-workflow-demo/example/mse_index/record.json)

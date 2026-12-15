@@ -22,4 +22,4 @@ make run JOB=mse_summary CONTEXT=/absolute/context.json OUT=/absolute/result
 library and writes `response.json` with `result` and `effects`. See the
 [job guide](../README.md) for context fields, runtime selection and saved-result rendering.
 
-[Saved report](https://kyuhank.github.io/fisheries-workflow-demo/example/mse_summary/report.html) · [Run record](https://kyuhank.github.io/fisheries-workflow-demo/example/mse_summary/record.json)
+[Saved report](https://kyuhank.github.io/cpue-workflow-demo/example/mse_summary/report.html) · [Run record](https://kyuhank.github.io/cpue-workflow-demo/example/mse_summary/record.json)
