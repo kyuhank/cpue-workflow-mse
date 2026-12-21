@@ -219,6 +219,23 @@ report_caption <- function(text) {
              typst = paste0('#block(above: 2pt, below: 8pt, text(size: 8pt, fill: rgb("#4d5b68"), ', report_typst_string(text), "))"))
 }
 
+# The workflow sets the hooks of the first submitted record to zero to show the
+# return step; this copy holds the released values again.
+report_resubmission <- function(sets, record) {
+  row <- if (length(sets)) sets[[1]] else NULL
+  if (is.null(row) || !is.numeric(row$hooks)) {
+    return("This is the corrected copy. To show the return step, the workflow set the hooks of one record to zero; the quality check returned it and the provider resubmitted the released values.")
+  }
+  strata <- unlist(record$data_source$reference_strata)
+  where <- if (!length(strata) || is.null(row$stratum)) "" else if (row$stratum %in% strata)
+    " The record is in one of the strata used for the CPUE indices." else
+    paste0(" The record is outside the ", report_words(length(strata)), " strata used for the CPUE indices, so the indices do not depend on it.")
+  paste0("This is the corrected copy. To show the return step, the workflow set the hooks of the first record",
+    if (!is.null(row$stratum) && !is.null(row$year)) paste0(" (", row$stratum, ", ", row$year, ")") else "",
+    " to zero; its released value is ", report_number(row$hooks / 100, 6), " hundred hooks. ",
+    "The quality check returned it and the provider resubmitted the released values.", where)
+}
+
 # A one-row table of the few numbers a reader needs; labels carry the units.
 # Numbers are formatted one by one; text is shown as given.
 report_key <- function(values) {
@@ -304,8 +321,7 @@ report_data_view <- function(job, result, record) {
     report_section("Purpose")
     if (job == "submission") {
       report_p("The data provider sends longline catch and effort records, with annual catch totals, for checking before they are stored.")
-      if (any(grepl("resubmit", unlist(record$log), ignore.case = TRUE)))
-        report_p("This is the corrected copy. The quality check returned one record with zero hooks, and the provider sent the records again with that effort corrected.")
+      if (any(grepl("resubmit", unlist(record$log), ignore.case = TRUE))) report_p(report_resubmission(sets, record))
     } else {
       report_p("Select, with saved SQL, the records used to estimate CPUE and the annual catches used by the assessment.")
     }
@@ -329,7 +345,7 @@ report_data_view <- function(job, result, record) {
     returned <- unlist(result$returned)
     passed <- length(result$checks) && all(vapply(result$checks, function(row) identical(row$result, "Pass"), logical(1)))
     report_p(if (length(returned)) paste0(report_upper_first(report_count(length(returned), "record")), " failed on first submission and went back to the provider (",
-        paste(returned, collapse = ", "), "). ") else "No record was returned. ",
+        paste(returned, collapse = ", "), "). The workflow set its hooks to zero to show this step; the data submission report gives the released value. ") else "No record was returned. ",
       if (passed) "The corrected submission passed every check. " else "Some checks did not pass; see the table. ",
       report_upper_first(report_count(result$rows, "record")), " were accepted.")
     report_p("Zero catches that were reported stay in the data as real observations. Missing or suppressed values are not treated as zero catch.")
@@ -545,7 +561,8 @@ report_mse_reference <- function(models) {
   where <- if (above == length(msy)) paste0("above MSY in all ", report_words(length(msy)), " cases") else
     if (above == 0) paste0("below MSY in all ", report_words(length(msy)), " cases") else
       paste0("above MSY in ", report_words(above), " of the ", report_words(length(msy)), " cases")
-  paste0(text, "; it is ", where, " (MSY ", report_range(msy, report_tonnes), ").")
+  paste0(text, "; it is ", where, " (MSY ", report_range(msy, report_tonnes), ")",
+    if (above == length(msy)) ", so biomass is expected to decline under a constant catch at this level" else "", ".")
 }
 
 report_range <- function(values, format = report_fixed) {
@@ -684,7 +701,7 @@ report_mse_tradeoff_table <- function(metrics, assumptions = list(), last_year =
   report_table(rows, columns, formatted = TRUE)
   report_caption(paste0("Catch: mean annual catch of each trial, then the mean or median across trials. ",
     "Change: sum of absolute year-to-year catch changes, from the reference catch on, as % of total catch (mean across trials). ",
-    "Below ", threshold, ": % of trials with B/K below ", threshold, " in at least one year. ",
+    "Below ", threshold, ": % of trials with B/K below ", threshold, " (the trial limit) in at least one year. ",
     final, ": median", if (!is.null(last_year)) paste0(" at the end of ", last_year), "."))
 }
 
@@ -728,8 +745,14 @@ report_nice_upper <- function(values) {
 report_mse_figure_note <- function(result, trials, banded = FALSE) {
   assumptions <- result$assumptions
   paste0(if (banded) "Median (line) and 10th–90th percentiles (band)" else "Medians",
-    " across ", if (length(trials) == 1L) paste0(trials, " ") else "", "trials. Dotted line: B/K = ",
-    report_scalar(assumptions$depletion_threshold %||% "limit"), ".")
+    " across ", if (length(trials) == 1L) paste0(trials, " ") else "", "trials. Dotted line: ",
+    report_mse_limit(assumptions), ".")
+}
+
+# The depletion threshold is a limit set for these trials, not an agreed reference point.
+report_mse_limit <- function(assumptions) {
+  value <- assumptions$depletion_threshold
+  if (is.null(value)) "the trial limit" else paste0("the trial limit, B/K = ", report_scalar(value))
 }
 
 report_times <- function(multiple) if (multiple == 2) "twice" else paste(report_number(multiple), "times")
@@ -945,7 +968,7 @@ report_mse_findings <- function(metrics, series, models, assumptions) {
   catch <- value("mean_catch_t"); status <- value("final_B_over_K"); low <- value("below_threshold_percent")
   change <- value("catch_change_percent"); capped <- value("shortfall_trials"); trials <- value("trials")
   if (length(metrics) < 2L || anyNA(c(catch, status))) return(character())
-  threshold <- report_scalar(assumptions$depletion_threshold %||% "the limit")
+  threshold <- report_mse_limit(assumptions)
   final_catch <- vapply(names, function(name) {
     rows <- series[[name]]
     if (report_has(rows, "catch_t")) tail(rows, 1)[[1]]$catch_t else NA_real_
@@ -958,7 +981,7 @@ report_mse_findings <- function(metrics, series, models, assumptions) {
   first <- paste0(if (identical(keys[lowest], "constant") && above) paste0("The reference catch (", report_tonnes(catches[1]), ") is above MSY in all ",
       report_words(length(msy)), " cases. Held constant, it leaves") else paste0(names[lowest], " leaves"),
     " median B/K at ", report_fixed(status[lowest]), if (!is.null(last_year)) paste0(" in ", last_year) else "",
-    if (!is.na(low[lowest]) && low[lowest] > 0) paste0(", and B/K falls below ", threshold, " at least once in ", report_number(round(low[lowest])), "% of trials") else "",
+    if (!is.na(low[lowest]) && low[lowest] > 0) paste0(", and B/K falls below ", threshold, ", at least once in ", report_number(round(low[lowest])), "% of trials") else "",
     ".", if (!is.na(capped[lowest]) && capped[lowest] > 0) paste0(" The harvest-rate cap reduces the catch in ", capped[lowest], " of ", trials[lowest], " trials",
       if (!is.na(final_catch[lowest])) paste0(", and median catch is ", report_tonnes(final_catch[lowest]), if (!is.null(last_year)) paste0(" in ", last_year) else "") else "", ".") else "")
   others <- setdiff(seq_along(metrics), lowest)
@@ -1031,12 +1054,13 @@ report_decimal_point <- function(envir = parent.frame()) {
 }
 
 report_result_view <- function(job, result, record) {
-  titles <- c(submission = "Submitted data", qc = "Data checks", database = "Database snapshot",
-    extract = "Extracted analysis data", cpue_a = "CPUE analysis A", cpue_b = "CPUE analysis B", cpue_summary = "CPUE comparison",
-    prepare_a = "Assessment inputs A", prepare_b = "Assessment inputs B", assessment_a1 = "Assessment A1",
+  # Used only when the record has no title; the same names as the coordinator's job list.
+  titles <- c(submission = "Data submission", qc = "Quality check", database = "Database",
+    extract = "Extract", cpue_a = "CPUE analysis A", cpue_b = "CPUE analysis B", cpue_summary = "Compare CPUE results",
+    prepare_a = "Prepare inputs A", prepare_b = "Prepare inputs B", assessment_a1 = "Assessment A1",
     assessment_a2 = "Assessment A2", assessment_b1 = "Assessment B1", assessment_b2 = "Assessment B2",
-    assessment_summary = "Assessment comparison", mse_prepare = "Management trial inputs",
-    mse_constant = "Constant catch", mse_index = "Index rule", mse_buffered = "Buffered rule", mse_summary = "Management comparison")
+    assessment_summary = "Compare assessments", mse_prepare = "Prepare MSE",
+    mse_constant = "Constant catch", mse_index = "Index rule", mse_buffered = "Buffered rule", mse_summary = "Compare MSE results")
   if (!job %in% names(titles)) stop("No saved-result presentation for job: ", job)
   report_decimal_point()
   kind <- report_kind(job)
@@ -1138,7 +1162,7 @@ report_full_view <- function(job, result, record) {
     period <- report_mse_period(models, assumptions)
     trials <- unique(unlist(lapply(metrics, `[[`, "trials")))
     last_year <- { rows <- series[[1]]; if (report_has(rows, "year")) tail(rows, 1)[[1]]$year else NULL }
-    report_title_block(style, "Management trials of three harvest rules", record, NULL, "Report to managers, for discussion")
+    report_title_block(style, "Management trials of three harvest rules", record, NULL, "Report for discussion of the method")
     report_summary(report_mse_findings(metrics, series, models, assumptions))
     report_section("1 Trials")
     scenario_text <- report_mse_scenarios(assumptions, first_year)
