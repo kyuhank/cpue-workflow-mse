@@ -623,7 +623,7 @@ report_mse_prepare_view <- function(result, record) {
   catches <- unlist(lapply(result$operating_models, `[[`, "reference_catch_t"))
   shared <- length(catches) > 0L && length(unique(round(catches))) == 1L
   report_section("Purpose")
-  report_p("Set up the operating models for the management trials, so that every harvest rule is tested on the same simulated stocks and the same random errors.")
+  report_p("Set up the operating models for the management trials, so that every harvest control rule is tested on the same simulated stocks and the same random errors.")
   report_section("Operating models")
   report_p("The operating models are the ", report_words(length(models)), " fitted assessments. Each keeps its own K, r and q",
     if (!is.null(first_year)) paste0(" and starts from its biomass at the start of ", first_year, ", after the ", first_year - 1, " catch") else "", ". ",
@@ -661,7 +661,7 @@ report_mse_seeds <- function(streams, assumptions) {
     "The errors are drawn once and reused for every rule.")
 }
 
-# One sentence on what a harvest rule does, from its saved settings.
+# One sentence on what a harvest control rule does, from its saved settings.
 report_mse_rule_text <- function(rule, name, description, assumptions, reference_catch = NULL, settings = NULL, first_year = NULL) {
   # "Index rule" reads as "The index rule" at the start of a sentence; other names stand alone.
   if (grepl(" rule$", name)) name <- paste("The", report_lower_first(name))
@@ -1036,7 +1036,7 @@ report_summary_view <- function(job, result, record) {
     trials <- unique(unlist(lapply(metrics, `[[`, "trials")))
     last_year <- { rows <- series[[1]]; if (report_has(rows, "year")) tail(rows, 1)[[1]]$year else NULL }
     report_section("Purpose")
-    report_p("Compare the three harvest rules on the same simulated futures.")
+    report_p("Compare the three harvest control rules on the same simulated futures.")
     report_section("Results")
     report_mse_plots(result, series)
     report_caption(report_mse_figure_note(result, trials))
@@ -1147,7 +1147,8 @@ report_full_view <- function(job, result, record) {
     report_checks(record, check)
     report_section("4 Limitations")
     report_p("This is a teaching model. Biomass in ", first_year %||% "the first year", " is assumed equal to K, so B/K is relative to that starting biomass. ",
-      "Growth is fixed rather than estimated. The four cases show how much the results depend on the index and on r; they are a sensitivity analysis, not an uncertainty interval, and no confidence intervals are given.")
+      "Growth is fixed rather than estimated. The four cases show how much the results depend on the index and on r; they are a sensitivity analysis, not an uncertainty interval, and no confidence intervals are given. ",
+      "The results differ from the 2024 South Pacific albacore assessment (Teears et al. 2024, WCPFC-SC20-2024/SA-WP-02) and say nothing about the status of the stock.")
     report_section("5 Handed to the management trials team")
     report_p("The four fits (r, K, q and the biomass after the last catch) are in this run's saved results; the run record lists checksums of every input and output. ",
       "The management trials use them, with equal weight, as operating models.")
@@ -1162,7 +1163,7 @@ report_full_view <- function(job, result, record) {
     period <- report_mse_period(models, assumptions)
     trials <- unique(unlist(lapply(metrics, `[[`, "trials")))
     last_year <- { rows <- series[[1]]; if (report_has(rows, "year")) tail(rows, 1)[[1]]$year else NULL }
-    report_title_block(style, "Management trials of three harvest rules", record, NULL, "Report for discussion of the method")
+    report_title_block(style, "Management trials of three harvest control rules", record, NULL, "Report for discussion of the method")
     report_summary(report_mse_findings(metrics, series, models, assumptions))
     report_section("1 Trials")
     scenario_text <- report_mse_scenarios(assumptions, first_year)
@@ -1172,7 +1173,7 @@ report_full_view <- function(job, result, record) {
         if (length(trials) == 1L) paste0(", giving ", trials, " trials") else "", if (nzchar(period)) paste0(" over ", period) else "", ". ") else "",
       "All rules use the same saved errors, so differences come from the rules alone. ",
       report_mse_reference(models), " ", report_mse_cap(assumptions), "No assessment is refitted during the trials.")
-    report_section("2 Harvest rules")
+    report_section("2 Harvest control rules")
     rules <- result$rules
     reference <- if (length(models)) models[[1]]$reference_catch_t else NULL
     if (length(rules)) {
@@ -1192,7 +1193,8 @@ report_full_view <- function(job, result, record) {
     report_p("The trials use a simple model with assumed error levels",
       if (!is.null(assumptions$growth_cv) && !is.null(assumptions$observation_cv)) paste0(" (growth CV ", report_number(100 * assumptions$growth_cv),
         "%, index CV ", report_number(100 * assumptions$observation_cv), "%)") else "",
-      ". The four cases are not weighted by how likely they are, so the trial percentages are not calibrated risks.")
+      ". The four cases are not weighted by how likely they are, so the trial percentages are not calibrated risks. ",
+      "The results differ from the 2024 South Pacific albacore assessment (Teears et al. 2024, WCPFC-SC20-2024/SA-WP-02) and say nothing about the status of the stock.")
   }
   report_inputs(record)
   report_record(record)
