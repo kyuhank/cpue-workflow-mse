@@ -689,10 +689,6 @@ report_mse_tradeoff_table <- function(metrics, assumptions = list(), last_year =
 }
 
 report_mse_plots <- function(result, series, bands = NULL) {
-  catches <- unlist(lapply(result$operating_models, `[[`, "reference_catch_t"))
-  catch_upper <- if (length(catches) && !is.null(result$assumptions$maximum_catch_multiple)) {
-    max(catches) * result$assumptions$maximum_catch_multiple
-  } else NULL
   status <- series; catch <- series
   if (length(bands) && length(series) == 1L) {
     band <- function(lower, upper) setNames(list(list(year = vapply(bands, `[[`, numeric(1), "year"),
@@ -702,17 +698,38 @@ report_mse_plots <- function(result, series, bands = NULL) {
   }
   report_panels({
     report_plot(status, "B_over_K", "B/K (end of year)", upper = 1, reference = result$assumptions$depletion_threshold)
-    report_plot(catch, "catch_t", "Catch (t)", upper = catch_upper)
+    report_plot(catch, "catch_t", "Catch (t)", upper = report_nice_upper(c(report_plotted(catch, "catch_t"),
+      unlist(lapply(attr(catch, "bands"), `[[`, "upper")))))
   })
+}
+
+# Tick labels with one shared number of decimals and a decimal point in any locale.
+report_tick_labels <- function(ticks) {
+  ticks[abs(ticks) < 1e-12] <- 0
+  decimals <- 0L
+  while (decimals < 6L && any(abs(ticks * 10^decimals - round(ticks * 10^decimals)) > 1e-8)) decimals <- decimals + 1L
+  formatC(ticks, format = "f", digits = decimals, decimal.mark = ".", big.mark = "")
+}
+
+# Every finite value of one field across the plotted series.
+report_plotted <- function(series, field) {
+  values <- unlist(lapply(series, function(rows) lapply(rows, `[[`, field)))
+  values[is.finite(values)]
+}
+
+# Axis top just above the largest plotted value: the next multiple of half a power of ten.
+report_nice_upper <- function(values) {
+  values <- values[is.finite(values)]
+  if (!length(values) || max(values) <= 0) return(NULL)
+  step <- 10^floor(log10(max(values))) / 2
+  ceiling(max(values) / step) * step
 }
 
 report_mse_figure_note <- function(result, trials, banded = FALSE) {
   assumptions <- result$assumptions
-  multiple <- assumptions$maximum_catch_multiple
   paste0(if (banded) "Median (line) and 10th–90th percentiles (band)" else "Medians",
     " across ", if (length(trials) == 1L) paste0(trials, " ") else "", "trials. Dotted line: B/K = ",
-    report_scalar(assumptions$depletion_threshold %||% "limit"), ".",
-    if (is.numeric(multiple)) paste0(" The catch axis runs to ", report_times(multiple), " the reference catch, the upper limit of the index rule.") else "")
+    report_scalar(assumptions$depletion_threshold %||% "limit"), ".")
 }
 
 report_times <- function(multiple) if (multiple == 2) "twice" else paste(report_number(multiple), "times")
@@ -1007,6 +1024,12 @@ report_summary_view <- function(job, result, record) {
   }
 }
 
+# Numbers print with a decimal point while a report is written, whatever OutDec the session uses.
+report_decimal_point <- function(envir = parent.frame()) {
+  old <- options(OutDec = ".")
+  do.call(on.exit, list(substitute(options(old), list(old = old)), add = TRUE), envir = envir)
+}
+
 report_result_view <- function(job, result, record) {
   titles <- c(submission = "Submitted data", qc = "Data checks", database = "Database snapshot",
     extract = "Extracted analysis data", cpue_a = "CPUE analysis A", cpue_b = "CPUE analysis B", cpue_summary = "CPUE comparison",
@@ -1015,6 +1038,7 @@ report_result_view <- function(job, result, record) {
     assessment_summary = "Assessment comparison", mse_prepare = "Management trial inputs",
     mse_constant = "Constant catch", mse_index = "Index rule", mse_buffered = "Buffered rule", mse_summary = "Management comparison")
   if (!job %in% names(titles)) stop("No saved-result presentation for job: ", job)
+  report_decimal_point()
   kind <- report_kind(job)
   report_header(kind, if (is.null(record$title)) titles[[job]] else record$title, record, report_series_rows(result),
                 years_label = if (job %in% c("mse_constant", "mse_index", "mse_buffered", "mse_summary")) "Trial years" else "Data")
@@ -1033,6 +1057,7 @@ report_result_view <- function(job, result, record) {
 
 report_full_view <- function(job, result, record) {
   if (!job %in% c("cpue_report", "assessment_report", "mse_report")) stop("No formal saved-result presentation for job: ", job)
+  report_decimal_point()
   style <- report_kinds$report
   if (job == "cpue_report") {
     first <- if (length(result$series)) result$series[[1]] else NULL
@@ -1054,15 +1079,17 @@ report_full_view <- function(job, result, record) {
     report_section("2 Methods")
     report_cpue_method(analyses)
     report_section("3 Results")
-    rates <- unlist(lapply(result$series, function(rows) unlist(lapply(rows, function(row) c(row$nominal_cpue, row$standardised_cpue)))))
-    upper <- if (length(rates)) max(rates) else NULL
-    if (length(result$series) >= 2L) report_panels({
-      report_rate_plot(result$series[[1]], "Analysis A", upper)
-      report_rate_plot(result$series[[2]], "Analysis B", upper)
-    }) else report_rate_plot(result$series[[1]])
+    relative <- lapply(result$series, report_relative_series)
+    upper <- max(unlist(lapply(relative, report_plotted, "index")), 1)
+    titles <- paste("Index", report_index_letter(names(result$series)))
+    if (length(relative) >= 2L) report_panels({
+      report_relative_plot(relative[[1]], titles[1], upper)
+      report_relative_plot(relative[[2]], titles[2], upper)
+    }) else report_relative_plot(relative[[1]], titles[1], upper)
+    reference <- report_reference_year(analyses[[1]])
     creep <- Filter(function(x) is.numeric(x$effort_creep_per_year) && x$effort_creep_per_year > 0, analyses)
-    report_caption(paste0("Figure 1. Standardised and nominal CPUE (fish per 1,000 hooks) from analyses A and B.",
-      if (length(creep)) paste0(" With effort creep, standardised CPUE is per 1,000 hooks of ", creep[[1]]$effort_creep_reference_year %||% "first-year", " fishing power.") else ""))
+    report_caption(paste0("Figure 1. Standardised index (solid) and nominal CPUE (dashed), each relative to ", reference, ".",
+      if (length(creep)) paste0(" Index ", report_index_letter(names(creep)[1]), " includes the assumed effort creep; nominal CPUE does not.") else ""))
     report_caption("Table 1. Records used and the final-year relative index for each analysis.")
     report_cpue_table(analyses, result$series)
     report_checks(record, checks)
@@ -1183,10 +1210,13 @@ report_draw <- function(series, field, label, points = character(), upper = NULL
   if (diff(bounds) == 0) bounds <- bounds + c(0, 1)
   years <- range(years)
   if (diff(years) == 0) years <- years + c(-0.5, 0.5)
-  plot(years, bounds, type = "n", xlab = "Year", ylab = label, xaxt = "n")
+  plot(years, bounds, type = "n", xlab = "Year", ylab = label, xaxt = "n", yaxt = "n")
   ticks <- pretty(years, n = 4)
   ticks <- ticks[ticks >= years[1] & ticks <= years[2] & ticks == floor(ticks)]
-  axis(1, at = ticks, labels = ticks)
+  axis(1, at = ticks, labels = format(ticks, trim = TRUE, scientific = FALSE))
+  # Tick labels always use a decimal point, whatever the session's OutDec or locale.
+  y_ticks <- axTicks(2)
+  axis(2, at = y_ticks, labels = report_tick_labels(y_ticks))
   abline(h = axTicks(2), col = "#e7ebee", lwd = 0.8)
   if (!is.null(reference)) abline(h = reference / scale, col = "#89949d", lty = 3)
   for (name in names(bands)) {
@@ -1289,6 +1319,18 @@ report_rate_series <- function(rows) {
     lapply(rows, function(row) list(year = row$year, cpue = row[[field]]))
   })
   setNames(rates, c("Standardised", "Nominal"))
+}
+
+# Standardised index and nominal CPUE, both divided by their first-year value.
+report_relative_series <- function(rows) {
+  if (!report_has(rows, "index") || !report_has(rows, "nominal_cpue") || rows[[1]]$nominal_cpue <= 0) return(list(Standardised = rows))
+  nominal <- lapply(rows, function(row) list(year = row$year, index = row$nominal_cpue / rows[[1]]$nominal_cpue))
+  list(Standardised = lapply(rows, function(row) list(year = row$year, index = row$index)), Nominal = nominal)
+}
+
+report_relative_plot <- function(series, title, upper) {
+  attr(series, "panel_title") <- title
+  report_plot(series, "index", "Relative CPUE", upper = upper)
 }
 
 report_rate_plot <- function(rows, label = NULL, upper = NULL) {

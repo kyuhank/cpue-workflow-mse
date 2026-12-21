@@ -70,15 +70,18 @@ stopifnot(length(plots) == count + 1L, identical(plots[[count + 1L]]$series, ser
           identical(plots[[count + 1L]]$field, "index"))
 count <- length(plots)
 cpue_text <- render("cpue_report", cpue)
+# The stage report shows each saved index and nominal CPUE relative to the first year.
+relative_nominal <- function(rows) values(rows, "nominal_cpue") / rows[[1]]$nominal_cpue
 stopifnot(length(plots) == count + 2L,
-  identical(values(plots[[count + 1L]]$series$Standardised, "cpue"), values(rows, "standardised_cpue")),
-  identical(values(plots[[count + 2L]]$series$Standardised, "cpue"), values(rows_b, "standardised_cpue")),
-  identical(values(plots[[count + 1L]]$series$Nominal, "cpue"), values(rows, "nominal_cpue")),
-  identical(values(plots[[count + 2L]]$series$Nominal, "cpue"), values(rows_b, "nominal_cpue")),
+  identical(plots[[count + 1L]]$field, "index"), identical(plots[[count + 2L]]$field, "index"),
+  identical(values(plots[[count + 1L]]$series$Standardised, "index"), values(rows, "index")),
+  identical(values(plots[[count + 2L]]$series$Standardised, "index"), values(rows_b, "index")),
+  isTRUE(all.equal(values(plots[[count + 1L]]$series$Nominal, "index"), relative_nominal(rows))),
+  isTRUE(all.equal(values(plots[[count + 2L]]$series$Nominal, "index"), relative_nominal(rows_b))),
   identical(plots[[count + 1L]]$upper, plots[[count + 2L]]$upper),
-  plots[[count + 1L]]$upper >= max(values(rows_b, "standardised_cpue")),
-  identical(attr(plots[[count + 1L]]$series, "panel_title"), "Analysis A"),
-  identical(attr(plots[[count + 2L]]$series, "panel_title"), "Analysis B"))
+  plots[[count + 1L]]$upper >= max(values(rows, "index"), values(rows_b, "index"), relative_nominal(rows), relative_nominal(rows_b)),
+  identical(attr(plots[[count + 1L]]$series, "panel_title"), "Index A"),
+  identical(attr(plots[[count + 2L]]$series, "panel_title"), "Index B"))
 relative <- lapply(rows, function(row) row[c("year", "index")])
 count <- length(plots)
 invisible(render("cpue_a", list(series = relative)))
@@ -170,7 +173,9 @@ for (i in seq_along(rule_names)) {
             identical(plots[[count + 2L]]$series[[1]], rows),
             identical(plots[[count + 1L]]$reference, assumptions$depletion_threshold),
             identical(plots[[count + 1L]]$upper, 1),
-            identical(plots[[count + 2L]]$upper, 200))
+            # The catch axis follows the plotted catches, not a fixed multiple of the reference catch.
+            plots[[count + 2L]]$upper >= max(values(rows, "catch_t")),
+            plots[[count + 2L]]$upper < 2 * max(values(rows, "catch_t")))
 }
 rules <- setNames(list(rows, rows_b, rows), rule_names)
 mse <- list(series = rules, metrics = lapply(rule_names, function(name) c(list(name = name), metric)),
