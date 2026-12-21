@@ -8,7 +8,8 @@ report_scalar <- function(value) {
   as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", digits = NA))
 }
 
-report_table <- function(rows, columns = NULL, limit = NULL) {
+# formatted = TRUE keeps text values exactly as given (already rounded for display).
+report_table <- function(rows, columns = NULL, limit = NULL, formatted = FALSE) {
   cat("\n\n")
   if (!length(rows)) { cat("No saved rows are available.\n\n"); return(invisible(NULL)) }
   if (is.null(columns)) {
@@ -16,7 +17,7 @@ report_table <- function(rows, columns = NULL, limit = NULL) {
     columns <- setNames(gsub("_", " ", fields), fields)
   }
   if (!is.null(limit)) rows <- head(rows, limit)
-  columns_values <- lapply(names(columns), function(field) report_column(lapply(rows, `[[`, field)))
+  columns_values <- lapply(names(columns), function(field) report_column(lapply(rows, `[[`, field), formatted))
   values <- lapply(columns_values, `[[`, "text")
   align <- vapply(columns_values, function(column) if (column$numeric) "r" else "l", character(1))
   frame <- as.data.frame(setNames(values, unname(columns)), check.names = FALSE,
@@ -28,12 +29,12 @@ report_table <- function(rows, columns = NULL, limit = NULL) {
 
 # One table column as text. Numbers share one number of decimals (about three
 # significant figures for the largest value) and are right-aligned.
-report_column <- function(values) {
+report_column <- function(values, formatted = FALSE) {
   number <- vapply(values, function(value) is.numeric(value) && length(value) == 1L && is.finite(value), logical(1))
   empty <- vapply(values, is.null, logical(1))
   text <- vapply(values, report_scalar, character(1))
   plain <- grepl("^-?[0-9]+(\\.[0-9]+)?$", text)
-  if (any(!empty) && all(plain | empty)) {
+  if (!formatted && any(!empty) && all(plain | empty)) {
     # Numbers saved as plain text (no thousands separators) are formatted as numbers.
     values[plain] <- as.list(as.numeric(text[plain])); number <- plain
   }
@@ -75,12 +76,12 @@ if (!exists("%||%", mode = "function")) `%||%` <- function(x, y) if (is.null(x))
 # Four kinds of page, so a reader can tell at a glance what a PDF is:
 # data steps, analysis notes (working documents), comparison notes and
 # stage reports handed to the next team.
-report_watermark <- "DEMONSTRATION – not for management use"
+report_notice <- "Teaching example with public data; not management advice"
 report_kinds <- list(
-  data = list(label = "DATA STEP", accent = "#2f6b4f", tint = "#eef5f0"),
-  analysis = list(label = "ANALYSIS NOTE · WORKING DOCUMENT", accent = "#17688a", tint = "#eef4f7"),
-  summary = list(label = "COMPARISON NOTE", accent = "#6b4f8a", tint = "#f3f0f7"),
-  report = list(label = "STAGE REPORT", accent = "#1f3a5f", tint = "#eef2f7"))
+  data = list(label = "Data step", accent = "#2f6b4f", tint = "#eef5f0"),
+  analysis = list(label = "Analysis note", accent = "#17688a", tint = "#eef4f7"),
+  summary = list(label = "Comparison note", accent = "#6b4f8a", tint = "#f3f0f7"),
+  report = list(label = "Stage report", accent = "#1f3a5f", tint = "#eef2f7"))
 
 report_kind <- function(job) {
   if (job %in% c("submission", "qc", "database", "extract")) return("data")
@@ -90,24 +91,6 @@ report_kind <- function(job) {
 }
 
 report_is_html <- function() isTRUE(knitr::is_html_output())
-
-# The PDF watermark is drawn by R's SVG device, which writes glyph outlines rather than
-# text, so it stays out of the extracted PDF text. HTML uses a CSS layer instead.
-report_watermark_file <- function(path = "report-watermark.svg") {
-  grDevices::svg(path, width = 8.27, height = 11.69, bg = "transparent")
-  on.exit(grDevices::dev.off())
-  old <- graphics::par(mar = c(0, 0, 0, 0))
-  on.exit(graphics::par(old), add = TRUE, after = FALSE)
-  graphics::plot.new()
-  graphics::text(0.5, 0.5, report_watermark, srt = 55, font = 2, cex = 2.3,
-                 col = grDevices::rgb(166, 68, 46, 40, maxColorValue = 255))
-  grDevices::dev.off()
-  on.exit()
-  # One decimal (0.1 pt) is ample for the glyph outlines and keeps every PDF smaller.
-  svg <- readLines(path, warn = FALSE)
-  writeLines(gsub("(-?[0-9]+\\.[0-9])[0-9]+", "\\1", svg), path)
-  invisible(path)
-}
 
 report_raw <- function(html = NULL, typst = NULL) {
   value <- if (report_is_html()) html else typst
@@ -134,6 +117,11 @@ report_number <- function(value, digits = 4) {
 # Display rounding for prose only; saved values are never changed.
 report_fixed <- function(value, digits = 2) formatC(value, format = "f", digits = digits, big.mark = ",")
 report_tonnes <- function(value) paste0(format(signif(value, 3), big.mark = ",", scientific = FALSE, trim = TRUE), " t")
+# Round-off quantities (gradients, balance errors) need one significant figure only.
+report_small <- function(value) {
+  if (!is.numeric(value) || length(value) != 1L || !is.finite(value)) return(report_scalar(value))
+  format(signif(value, 1), trim = TRUE, scientific = abs(value) > 0 && abs(value) < 0.001)
+}
 report_words <- function(n) if (n >= 1 && n <= 10 && n == round(n)) c("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")[n] else format(n, big.mark = ",")
 report_count <- function(n, one, many = paste0(one, "s")) paste(report_words(n), if (n == 1) one else many)
 report_upper_first <- function(text) paste0(toupper(substr(text, 1, 1)), substr(text, 2, nchar(text)))
@@ -165,11 +153,11 @@ report_header <- function(kind, title, record, rows = NULL, subtitle = NULL, yea
   data <- if (nzchar(years)) paste(years_label, years) else if (!is.null(record$snapshot)) paste("Data to", record$snapshot) else NULL
   if (kind == "report") return(report_title_block(style, title, record, data, subtitle))
   line <- paste(c(record$owner, record$run_id, data), collapse = " · ")
-  html <- paste0('<p class="demo-strip">', report_escape_html(report_watermark), "</p>",
+  html <- paste0(report_notice_html(),
     '<header class="report-head kind-', kind, '"><p class="kind">', report_escape_html(style$label), "</p>",
     "<h1>", report_escape_html(title), "</h1>",
     if (nzchar(line)) paste0('<p class="meta">', report_escape_html(line), "</p>"), "</header>")
-  label <- paste0('#text(size: 7.5pt, weight: "bold", tracking: 0.9pt, fill: rgb("', style$accent, '"), ',
+  label <- paste0('#text(size: 8pt, weight: "bold", fill: rgb("', style$accent, '"), ',
                   report_typst_string(style$label), ")")
   heading <- paste0('#text(size: 15pt, weight: "bold", ', report_typst_string(title), ")")
   meta <- if (nzchar(line)) paste0(' \\ #text(size: 8.5pt, fill: rgb("#5d6b78"), ', report_typst_string(line), ")") else ""
@@ -180,64 +168,74 @@ report_header <- function(kind, title, record, rows = NULL, subtitle = NULL, yea
                       style$accent, '")))[', label, " \\ ", heading, meta, "]"),
     summary = paste0('#block(width: 100%, below: 12pt, inset: (x: 10pt, y: 8pt), radius: 3pt, fill: rgb("',
                      style$tint, '"))[', label, " \\ ", heading, meta, "]"))
-  report_raw(html = html, typst = paste0(report_heading_style(style), "\n", typst))
+  report_raw(html = html, typst = paste0(report_typst_setup(style, title, record), "\n", typst))
 }
 
-report_heading_style <- function(style) {
-  paste0('#show heading: it => block(above: 10pt, below: 5pt, text(size: 10.5pt, weight: "bold", fill: rgb("',
-         style$accent, '"), it.body))')
+# The one statement of what these pages are: a quiet line at the top of every page.
+report_notice_html <- function() paste0('<p class="demo-strip">', report_escape_html(report_notice), "</p>")
+
+# PDF title and author, running page header and heading style.
+report_typst_setup <- function(style, title, record) {
+  paste0("#set document(title: ", report_typst_string(title),
+    if (!is.null(record$owner)) paste0(", author: ", report_typst_string(record$owner)), ")\n",
+    '#set page(header: align(right, text(size: 7pt, fill: rgb("#7a8794"), ', report_typst_string(report_notice), ")))\n",
+    "#set par(justify: false)\n",
+    '#show heading: it => block(above: 10pt, below: 5pt, text(size: 10.5pt, weight: "bold", fill: rgb("',
+    style$accent, '"), it.body))')
 }
 
-report_title_block <- function(style, title, record, data, subtitle) {
+report_title_block <- function(style, title, record, data, audience) {
   cells <- list("Prepared by" = record$owner, "Job" = record$title, "Run" = record$run_id, "Data" = sub("^Data ", "", data %||% ""), "Date" = report_date(record))
   cells <- cells[vapply(cells, function(value) !is.null(value) && nzchar(value), logical(1))]
-  html <- paste0('<p class="demo-strip">', report_escape_html(report_watermark), "</p>",
-    '<header class="report-head kind-report"><p class="kind">', report_escape_html(style$label), "</p>",
+  html <- paste0(report_notice_html(),
+    '<header class="report-head kind-report">',
     "<h1>", report_escape_html(title), "</h1>",
-    if (!is.null(subtitle)) paste0('<p class="subtitle">', report_escape_html(subtitle), "</p>"),
+    if (!is.null(audience)) paste0('<p class="subtitle">', report_escape_html(audience), "</p>"),
     '<dl class="report-meta">', paste0("<div><dt>", names(cells), "</dt><dd>", report_escape_html(unlist(cells)), "</dd></div>", collapse = ""),
     "</dl></header>")
   grid <- paste0("[", '#text(size: 7.5pt, fill: rgb("#5d6b78"), ', report_typst_string(names(cells)), ') \\ #text(size: 9pt, ',
                  vapply(unlist(cells), report_typst_string, character(1)), ")]", collapse = ", ")
   typst <- paste0(
-    '#align(center)[#text(size: 7.5pt, weight: "bold", tracking: 1.2pt, fill: rgb("', style$accent, '"), ', report_typst_string(style$label), ")]\n",
-    '#v(2pt)\n#align(center)[#text(size: 17pt, weight: "bold", ', report_typst_string(title), ")]\n",
-    if (!is.null(subtitle)) paste0('#align(center)[#text(size: 10pt, fill: rgb("#5d6b78"), ', report_typst_string(subtitle), ")]\n") else "",
-    '#v(4pt)\n#line(length: 100%, stroke: 1.5pt + rgb("', style$accent, '"))\n#v(-4pt)\n',
+    '#text(size: 16pt, weight: "bold", ', report_typst_string(title), ")\n",
+    if (!is.null(audience)) paste0('\\ #text(size: 10pt, fill: rgb("#5d6b78"), ', report_typst_string(audience), ")\n") else "",
+    '#v(2pt)\n#line(length: 100%, stroke: 1.2pt + rgb("', style$accent, '"))\n#v(-4pt)\n',
     "#grid(columns: (", paste(rep("1fr", length(cells)), collapse = ", "), "), column-gutter: 8pt, ", grid, ")\n",
     '#v(-4pt)\n#line(length: 100%, stroke: 0.5pt + rgb("', style$accent, '"))\n#v(4pt)')
-  report_raw(html = html, typst = paste0(report_heading_style(style), "\n", typst))
+  report_raw(html = html, typst = paste0(report_typst_setup(style, title, record), "\n", typst))
 }
 
-# A shaded box for key results or an outlined box for the handover statement.
-report_box <- function(heading, items, numbered = FALSE, outline = FALSE) {
-  style <- report_kinds$report
+# Numbered findings at the top of a stage report.
+report_summary <- function(items) {
   items <- items[nzchar(items)]
-  tag <- if (numbered) "ol" else "ul"
-  html <- paste0('<div class="report-box', if (outline) " outline", '"><p class="box-title">', report_escape_html(heading), "</p><",
-                 tag, ">", paste0("<li>", report_escape_html(items), "</li>", collapse = ""), "</", tag, "></div>")
-  frame <- if (outline) paste0('stroke: 1pt + rgb("', style$accent, '")') else paste0('fill: rgb("', style$tint, '")')
-  typst <- paste0("#block(width: 100%, breakable: false, inset: (x: 10pt, y: 8pt), radius: 2pt, below: 10pt, ", frame, ')[#text(weight: "bold", ',
-                  report_typst_string(heading), ")\n", paste0(if (numbered) "+ " else "- ", "#text(", vapply(items, report_typst_string, character(1)), ")", collapse = "\n"), "\n]")
-  report_raw(html = html, typst = typst)
+  if (!length(items)) return(invisible(NULL))
+  report_section("Summary")
+  cat(paste0(seq_along(items), ". ", items, collapse = "\n"), "\n\n", sep = "")
+}
+
+# Short caption under a figure or table, in smaller type.
+report_caption <- function(text) {
+  if (!length(text) || !nzchar(text)) return(invisible(NULL))
+  report_raw(html = paste0('<p class="caption">', report_escape_html(text), "</p>"),
+             typst = paste0('#block(above: 2pt, below: 8pt, text(size: 8pt, fill: rgb("#4d5b68"), ', report_typst_string(text), "))"))
 }
 
 # A one-row table of the few numbers a reader needs; labels carry the units.
+# Numbers are formatted one by one; text is shown as given.
 report_key <- function(values) {
   values <- values[!vapply(values, function(value) is.null(value) || identical(value, ""), logical(1))]
   if (!length(values)) return(invisible(NULL))
   fields <- paste0("k", seq_along(values))
-  report_table(list(setNames(lapply(values, function(value) if (is.numeric(value)) report_number(value) else value), fields)),
-               setNames(names(values), fields))
+  report_table(list(setNames(lapply(values, function(value) {
+    if (!is.numeric(value)) return(value)
+    if (abs(value) > 0 && abs(value) < 0.001) report_number(value, 3) else report_column(list(value), formatted = TRUE)$text
+  }), fields)),
+               setNames(names(values), fields), formatted = TRUE)
 }
 
-report_finished <- function(record) {
-  calculation <- record$execution$calculation
-  is.list(calculation) && isTRUE(calculation$exit_code == 0)
-}
-
+# Checks that the saved results support. A run that failed has no report, so its
+# exit status is left to the run record.
 report_checks <- function(record, items = character()) {
-  parts <- c(items[nzchar(items)], if (report_finished(record)) "the calculation finished without errors")
+  parts <- items[nzchar(items)]
   if (!length(parts)) return(invisible(NULL))
   report_section("Checks")
   report_p(report_upper_first(paste(parts, collapse = "; ")), ".")
@@ -249,7 +247,9 @@ report_inputs <- function(record) {
   items <- vapply(names(inputs), function(key) {
     input <- inputs[[key]]
     title <- if (is.null(input$title)) gsub("_", " ", key) else input$title
-    detail <- c(input$owner, input$run_id)
+    # "Run 09 (round 1)" reads as "Run 09, round 1" inside the brackets.
+    run <- if (is.null(input$run_id)) NULL else sub("^(.*\\S)\\s*\\(([^()]*)\\)$", "\\1, \\2", input$run_id)
+    detail <- c(input$owner, run)
     if (length(detail)) paste0(title, " (", paste(detail, collapse = ", "), ")") else title
   }, character(1))
   report_p("*Inputs:* ", paste(items, collapse = "; "), ".")
@@ -277,8 +277,8 @@ report_cpue_scope <- function(record, rows) {
   scope <- report_scope_text(record)
   if (is.null(scope)) return(invisible(NULL))
   years <- report_years(rows)
-  report_p("Data used: ", paste(c(scope, years)[nzchar(c(scope, years))], collapse = ", "),
-           ". These are aggregated public records, so the model has no vessel effects, and no confidence intervals are given.")
+  report_p("Data: ", paste(c(scope, years)[nzchar(c(scope, years))], collapse = ", "),
+           ". The public records are aggregated by fleet, cell and quarter, so there are no vessel effects.")
 }
 
 report_public <- function(record, result) {
@@ -286,6 +286,13 @@ report_public <- function(record, result) {
 }
 
 # ---- Data steps -------------------------------------------------------------
+
+# Plain names for the saved quality-check labels; unknown labels are shown as saved.
+report_check_label <- function(label) {
+  plain <- c("Non-negative released catch" = "Catch not negative",
+             "Unique aggregate source-row IDs" = "No duplicate records", "Unique observation IDs" = "No duplicate records")
+  if (is.character(label) && length(label) == 1L && label %in% names(plain)) plain[[label]] else label
+}
 
 report_data_view <- function(job, result, record) {
   if (job %in% c("submission", "extract")) {
@@ -310,16 +317,15 @@ report_data_view <- function(job, result, record) {
       if (length(result$catch)) paste0("Annual catches are in tonnes",
         if (!is.null(metadata$catch_scope)) paste0(" (source: ", metadata$catch_scope, ")") else "", ".") else "")
     report_data_plot(sets, if (job == "extract") result$catch else NULL, field = "hooks")
-    report_key(list(Records = length(sets), Years = report_years(sets), "Effort (million hooks)" = hooks,
+    report_key(list(Records = length(sets), Years = report_years(sets), "Total hooks (million)" = hooks,
       Strata = strata, "Catch years" = if (length(result$catch)) report_years(result$catch) else NULL))
-    report_checks(record)
     report_next(if (job == "submission") "The records go to the data curator for quality checks." else
       "CPUE analyses A and B use the records. Assessment input steps A and B use the annual catches. The SQL is kept with the saved results.")
   } else if (job == "qc") {
     report_section("Purpose")
     report_p("Check the submitted records before they are stored. Any record that fails goes back to the provider for correction.")
     report_section("Checks applied")
-    report_table(result$checks, c(check = "Check", result = "Result"))
+    report_table(lapply(result$checks, function(row) { row$check <- report_check_label(row$check); row }), c(check = "Check", result = "Result"))
     returned <- unlist(result$returned)
     passed <- length(result$checks) && all(vapply(result$checks, function(row) identical(row$result, "Pass"), logical(1)))
     report_p(if (length(returned)) paste0(report_upper_first(report_count(length(returned), "record")), " failed on first submission and went back to the provider (",
@@ -328,24 +334,23 @@ report_data_view <- function(job, result, record) {
       report_upper_first(report_count(result$rows, "record")), " were accepted.")
     report_p("Zero catches that were reported stay in the data as real observations. Missing or suppressed values are not treated as zero catch.")
     report_key(list("Accepted records" = result$rows, "Returned for correction" = length(returned)))
-    report_checks(record)
     report_next("The accepted records are loaded into the database snapshot.")
   } else {
     report_section("Purpose")
     report_p("Load the accepted records and the annual catches into a fixed database snapshot, so every later step reads exactly the same data.")
     report_section("Data")
     fleets <- unlist(result$fleets)
+    years <- if (!is.null(result$first_year) && !is.null(result$last_year)) paste0(result$first_year, "–", result$last_year) else NULL
     report_p("The snapshot holds ", report_count(result$rows, "record"),
-      if (!is.null(result$first_year)) paste0(" for ", result$first_year, "–", result$last_year) else "",
-      if (length(fleets)) paste0(" (fleet ", paste(fleets, collapse = ", "), ")") else "",
+      if (!is.null(years)) paste0(" for ", years) else "",
+      if (length(fleets)) paste0(" (flag code ", paste(fleets, collapse = ", "), ")") else "",
       " and the annual catch series in tonnes.")
     report_panels({
-      report_plot(list(Records = result$annual), "observations", "Records per year")
-      report_plot(list(Catch = result$annual), "catch_t", "Catch (t/y)")
+      report_plot(list(Records = result$annual), "observations", "Records")
+      report_plot(list(Catch = result$annual), "catch_t", "Stock-wide catch (t)")
     })
-    report_key(list(Records = result$rows, "First year" = result$first_year, "Last year" = result$last_year,
+    report_key(list(Records = result$rows, Years = years,
       Strata = if (length(result$strata)) length(result$strata) else NULL))
-    report_checks(record)
     report_next("The data analyst selects the CPUE records from this snapshot with saved SQL.")
   }
 }
@@ -382,8 +387,9 @@ report_cpue_method <- function(analyses) {
   } else report_p("No effort filter was applied.")
 }
 
-# "Quasipoisson GLM: year + quarter" reads as "Quasipoisson GLM with year and quarter effects".
+# "Quasipoisson GLM: year + quarter" reads as "Quasi-Poisson GLM with year and quarter effects".
 report_method_words <- function(method) {
+  method <- sub("Quasipoisson", "Quasi-Poisson", method, fixed = TRUE)
   if (!grepl(": ", method, fixed = TRUE)) return(method)
   paste0(sub(": .*$", "", method), " with ", gsub(" + ", " and ", sub("^[^:]*: ", "", method), fixed = TRUE), " effects")
 }
@@ -394,7 +400,7 @@ report_cpue_diagnostics <- function(analyses) {
   c(if (length(converged)) {
       if (!all(converged)) "Review: a CPUE model did not converge" else if (length(analyses) > 1L) "both models converged" else "the model converged"
     },
-    if (length(scores)) paste("largest score residual", report_scalar(max(abs(scores))), "(should be near zero)"))
+    if (length(scores)) paste("largest absolute score at the estimates", report_small(max(abs(scores)))))
 }
 
 report_trend <- function(rows, field = "index") {
@@ -405,12 +411,10 @@ report_trend <- function(rows, field = "index") {
          report_fixed(last[[field]]), " in ", last$year, ".")
 }
 
-report_dispersion <- function(values) {
-  values <- unlist(values)
-  if (!length(values)) return("")
-  paste0("Dispersion (Pearson statistic divided by residual degrees of freedom) is ",
-    paste(vapply(values, report_number, character(1)), collapse = " and "),
-    ". Values far above 1 mean much more variation than a Poisson model assumes; the quasipoisson fit allows for this.")
+# Definition of the dispersion column, given once under the table that shows it.
+report_dispersion_note <- function(values) {
+  if (!length(unlist(values))) return(invisible(NULL))
+  report_caption("Dispersion: Pearson chi-squared divided by the residual degrees of freedom, the quasi-Poisson scale (variance = dispersion × mean).")
 }
 
 report_cpue_view <- function(job, result, record) {
@@ -422,17 +426,25 @@ report_cpue_view <- function(job, result, record) {
            if (is.numeric(result$effort_creep_per_year)) paste0(" (effort creep of ", report_number(100 * result$effort_creep_per_year), "% a year)") else "",
            ", to show how much the index depends on these choices."))
   report_section("Method")
+  report_cpue_scope(record, result$series)
   report_cpue_method(analyses)
   report_section("Results")
   report_rate_plot(result$series)
   final <- if (report_has(result$series, "index")) tail(result$series, 1)[[1]] else NULL
-  report_key(setNames(list(result$sets_used, result$sets_excluded, final$index, result$dispersion),
-    c("Records used", "Records dropped", if (is.null(final$year)) "Final-year index" else paste0("Index ", final$year, " (first year = 1)"), "Dispersion")))
-  report_p(report_trend(result$series), " ", report_dispersion(result$dispersion))
+  report_key(setNames(list(result$sets_used, result$sets_excluded, final$index,
+                           if (is.numeric(result$dispersion)) report_number(round(result$dispersion)) else NULL),
+    c("Records used", "Records dropped", if (is.null(final$year)) "Final-year index" else paste0("Index ", final$year, " (", report_reference_year(result), " = 1)"), "Dispersion")))
+  report_dispersion_note(result$dispersion)
+  report_p(report_trend(result$series))
   report_checks(record, report_cpue_diagnostics(analyses))
   if (identical(result$converged, FALSE)) report_p("**Review:** the CPUE model did not converge.")
-  report_cpue_scope(record, result$series)
   report_next(paste0("Index ", letter, " goes to the assessment team (Prepare inputs ", letter, ") and to the CPUE comparison."))
+}
+
+report_reference_year <- function(analysis) {
+  year <- analysis$normalisation$reference_year
+  if (is.null(year) && report_has(analysis$series, "year")) year <- analysis$series[[1]]$year
+  if (is.null(year)) "first year" else as.character(year)
 }
 
 report_prepare_view <- function(job, result, record) {
@@ -444,12 +456,12 @@ report_prepare_view <- function(job, result, record) {
   report_section("Results")
   report_panels({
     report_plot(list(Index = rows), "index", "Relative CPUE")
-    report_plot(list(Catch = rows), "catch_t", "Catch (t/y)")
+    report_plot(list(Catch = rows), "catch_t", "Stock-wide catch (t)")
   })
   final <- if (length(rows)) tail(rows, 1)[[1]] else NULL
   report_key(list("Years paired" = length(rows), Years = report_years(rows),
-    "Final-year index" = final$index, "Final-year catch (t)" = final$catch_t))
-  if (report_public(record, result)) report_p("Catch rates from one selected fleet are paired with stock-wide catches only to illustrate the workflow.")
+    "Final-year index" = final$index, "Final-year catch (t)" = if (is.numeric(final$catch_t)) round(final$catch_t) else NULL))
+  if (report_public(record, result)) report_p("The catch rates come from one fleet and the catches from the whole stock. They are paired here only to show the workflow.")
   report_checks(record, report_pairs_check(rows))
   report_next(paste0("Assessments ", letter, "1 and ", letter, "2 read this file."))
 }
@@ -461,15 +473,13 @@ report_fit_checks <- function(row) {
 
 report_assessment_view <- function(job, result, record) {
   letter <- toupper(substr(sub("assessment_", "", job), 1, 1))
-  name <- paste("Assessment", toupper(sub("assessment_", "", job)))
   rows <- result$series
   first_year <- if (report_has(rows, "year")) rows[[1]]$year else NULL
   report_section("Purpose")
   report_p("Fit a surplus-production model to CPUE index ", letter, " and the annual catches, with the intrinsic growth rate r fixed at ",
            report_number(result$r), " per year.")
   report_section("Method")
-  report_p("Schaefer model with annual steps. Biomass starts at carrying capacity K", if (!is.null(first_year)) paste0(" in ", first_year) else "",
-           ". Only K is estimated, by least squares on the log index; catchability q follows directly from K. Catches are in tonnes.")
+  report_p(report_assessment_method(first_year), " Catches are in tonnes.")
   report_section("Results")
   fit <- lapply(c("observed_index", "fitted_index"), function(field) {
     lapply(rows, function(row) list(year = row$year, index = row[[field]]))
@@ -477,55 +487,147 @@ report_assessment_view <- function(job, result, record) {
   names(fit) <- c("Observed CPUE", "Fitted CPUE")
   report_panels({
     report_plot(fit, "index", "Relative CPUE", points = "Observed CPUE")
-    report_plot(list(Biomass = rows), "B_over_K", "Start-of-year B/K", upper = 1)
+    report_plot(list(Biomass = rows), "B_over_K", "B/K (start of year)", upper = 1)
   })
+  report_caption(paste0("Left: index ", letter, " (points) and the fitted index (line). Right: biomass relative to K."))
   final <- if (length(rows)) tail(rows, 1)[[1]] else NULL
   msy <- if (is.numeric(result$K) && is.numeric(result$r)) result$r * result$K / 4 else NULL
-  report_key(setNames(list(result$r, result$K, msy, result$q, final$B_over_K),
-    c("Fixed r (/y)", "Capacity K (t)", "MSY = rK/4 (t)", "Catchability q",
+  report_key(setNames(list(result$r, if (is.numeric(result$K)) signif(result$K, 3) else NULL, if (is.numeric(msy)) signif(msy, 3) else NULL,
+                           if (is.numeric(result$q)) signif(result$q, 3) else NULL,
+                           if (is.numeric(final$B_over_K)) report_fixed(final$B_over_K) else NULL),
+    c("r (per year)", "K (t)", "MSY = rK/4 (t)", "Catchability q",
       if (is.null(final$year)) "Final B/K" else paste0("B/K ", final$year))))
-  if (is.numeric(result$K) && !is.null(final$B_over_K))
-    report_p(name, " uses CPUE index ", letter, " with r = ", report_number(result$r), " per year: K is about ", report_tonnes(result$K),
-             ", MSY about ", report_tonnes(msy), ", and biomass at the start of ", final$year, " is ", report_fixed(final$B_over_K), " of K. ",
-             "The left panel shows how closely the model follows index ", letter, ".")
+  residuals <- vapply(rows, function(row) if (is.numeric(row$log_residual)) row$log_residual else NA_real_, numeric(1))
+  if (length(residuals) > 1L && !anyNA(residuals))
+    report_p("The root-mean-square log residual is ", report_fixed(sqrt(mean(residuals^2))), ".")
   details <- report_fit_checks(result)
-  if (!is.null(result$balance_residual_t)) details <- c(details, paste0("catch balance residual ", report_scalar(result$balance_residual_t), " t",
-    if (!is.null(result$balance_tolerance_t)) paste0(" (limit ", report_scalar(result$balance_tolerance_t), " t)") else ""))
-  if (!is.null(result$projected_gradient_logK)) details <- c(details, paste0("projected gradient ", report_scalar(result$projected_gradient_logK),
-    if (!is.null(result$gradient_tolerance)) paste0(" (limit ", report_scalar(result$gradient_tolerance), ")") else ""))
+  if (!is.null(result$balance_residual_t)) details <- c(details, paste0("catch balance error ", report_small(result$balance_residual_t), " t",
+    if (!is.null(result$balance_tolerance_t)) paste0(" (tolerance ", report_small(result$balance_tolerance_t), " t)") else ""))
+  if (!is.null(result$projected_gradient_logK)) details <- c(details, paste0("gradient for log K ", report_small(result$projected_gradient_logK),
+    if (!is.null(result$gradient_tolerance)) paste0(" (tolerance ", report_small(result$gradient_tolerance), ")") else ""))
   if (!is.null(result$active_bound) && !identical(result$active_bound, "none")) details <- c(details, paste0("active bound: ", result$active_bound))
   report_checks(record, details)
-  report_p("This is a teaching model: no confidence intervals are given, and stock-wide catches are paired with one fleet's CPUE only to illustrate the workflow.")
   report_next("This fit goes to the assessment comparison and to the management trials.")
+}
+
+# Model description shared by the assessment notes and the assessment report.
+report_assessment_method <- function(first_year = NULL) {
+  paste0("Schaefer surplus-production model with annual steps. Biomass in ", if (is.null(first_year)) "the first year" else first_year,
+    " is set equal to the carrying capacity K, so B/K is measured against that starting biomass. ",
+    "Only K is estimated, by least squares on the log index; catchability q is estimated in closed form given K.")
+}
+
+# ---- Management trials: shared text -------------------------------------------
+
+report_mse_first_year <- function(models) {
+  years <- unlist(lapply(models, `[[`, "first_year"))
+  if (length(years)) min(years) else NULL
+}
+
+report_mse_period <- function(models, assumptions) {
+  first <- report_mse_first_year(models)
+  if (is.null(first) || !is.numeric(assumptions$years)) return("")
+  paste0(first, "–", first + assumptions$years - 1)
+}
+
+report_msy <- function(model) if (is.numeric(model$r) && is.numeric(model$K)) model$r * model$K / 4 else NA_real_
+
+# The reference catch is the mean catch of the last three assessment years (mse_prepare).
+report_mse_reference <- function(models) {
+  catches <- unlist(lapply(models, `[[`, "reference_catch_t"))
+  msy <- vapply(models, report_msy, numeric(1))
+  first <- report_mse_first_year(models)
+  if (!length(catches) || length(unique(round(catches))) != 1L) return("")
+  text <- paste0("The reference catch, ", report_tonnes(catches[1]), ", is the mean catch of ",
+    if (is.null(first)) "the last three assessment years" else paste0(first - 3, "–", first - 1))
+  if (anyNA(msy)) return(paste0(text, "."))
+  above <- sum(catches[1] > msy)
+  where <- if (above == length(msy)) paste0("above MSY in all ", report_words(length(msy)), " cases") else
+    if (above == 0) paste0("below MSY in all ", report_words(length(msy)), " cases") else
+      paste0("above MSY in ", report_words(above), " of the ", report_words(length(msy)), " cases")
+  paste0(text, "; it is ", where, " (MSY ", report_range(msy, report_tonnes), ").")
+}
+
+report_range <- function(values, format = report_fixed) {
+  values <- range(values)
+  if (identical(format(values[1]), format(values[2]))) format(values[1]) else
+    paste0(sub(" t$", "", format(values[1])), "–", format(values[2]))
+}
+
+# "r as estimated" or "r reduced by 30% in 2022–2027", from the saved growth multipliers.
+report_scenario_text <- function(scenario, first_year = NULL) {
+  multipliers <- unlist(scenario$growth_multipliers)
+  if (!length(multipliers)) return(as.character(scenario$name %||% ""))
+  if (all(multipliers == 1)) return("r as estimated")
+  runs <- rle(multipliers)
+  ends <- cumsum(runs$lengths); starts <- ends - runs$lengths + 1
+  parts <- vapply(which(runs$values != 1), function(i) {
+    change <- runs$values[i] - 1
+    span <- if (is.null(first_year)) paste0("years ", starts[i], "–", ends[i]) else
+      if (starts[i] == ends[i]) first_year + starts[i] - 1 else paste0(first_year + starts[i] - 1, "–", first_year + ends[i] - 1)
+    paste0("r ", if (change < 0) "reduced" else "raised", " by ", report_number(round(100 * abs(change))), "% in ", span)
+  }, character(1))
+  report_list(parts)
+}
+
+report_mse_scenario_list <- function(assumptions, first_year) {
+  texts <- vapply(assumptions$scenarios %||% list(), report_scenario_text, character(1), first_year = first_year)
+  texts[nzchar(texts)]
+}
+
+# "two growth scenarios: r as estimated, or r reduced by 30% in 2022–2027"
+report_mse_scenarios <- function(assumptions, first_year) {
+  texts <- report_mse_scenario_list(assumptions, first_year)
+  if (!length(texts)) return("")
+  paste0(report_words(length(texts)), " growth scenario", if (length(texts) > 1L) "s" else "", ": ",
+         paste(texts, collapse = if (length(texts) == 2L) ", or " else "; "))
+}
+
+report_mse_cap <- function(assumptions) {
+  if (is.null(assumptions$maximum_harvest_rate)) return("")
+  paste0("Each year's catch is capped at ", report_number(100 * assumptions$maximum_harvest_rate),
+         "% of the biomass at the start of that year. ")
 }
 
 report_mse_prepare_view <- function(result, record) {
   assumptions <- result$assumptions
+  first_year <- report_mse_first_year(result$operating_models)
+  start <- paste0("B/K start of ", first_year %||% "trials")
   models <- lapply(result$operating_models, function(model) {
-    list(name = sub("^Assessment ", "", model$name), index = report_case_index(model$name), r = model$r,
-         K = if (is.numeric(model$K)) signif(model$K, 3) else NULL, start = model$B / model$K,
-         reference_catch_t = if (is.numeric(model$reference_catch_t)) signif(model$reference_catch_t, 3) else NULL)
+    msy <- report_msy(model)
+    list(name = sub("^Assessment ", "", model$name), index = report_case_index(model$name),
+         r = if (is.numeric(model$r)) report_fixed(model$r) else NULL,
+         K = if (is.numeric(model$K)) report_column(list(signif(model$K, 3)))$text else NULL,
+         msy = if (!is.na(msy)) report_column(list(signif(msy, 3)))$text else NULL,
+         start = if (is.numeric(model$B) && is.numeric(model$K)) report_fixed(model$B / model$K) else NULL,
+         ratio = if (!is.na(msy) && is.numeric(model$reference_catch_t)) report_fixed(model$reference_catch_t / msy) else NULL,
+         reference = if (is.numeric(model$reference_catch_t)) report_column(list(signif(model$reference_catch_t, 3)))$text else NULL)
   })
-  scenarios <- vapply(assumptions$scenarios, function(row) as.character(row$name %||% row$key %||% ""), character(1))
-  first_year <- if (length(result$operating_models)) result$operating_models[[1]]$first_year else NULL
+  catches <- unlist(lapply(result$operating_models, `[[`, "reference_catch_t"))
+  shared <- length(catches) > 0L && length(unique(round(catches))) == 1L
   report_section("Purpose")
   report_p("Set up the operating models for the management trials, so that every harvest rule is tested on the same simulated stocks and the same random errors.")
   report_section("Operating models")
   report_p("The operating models are the ", report_words(length(models)), " fitted assessments. Each keeps its own K, r and q",
-    if (!is.null(first_year)) paste0(" and starts in ", first_year, " from the biomass its assessment projects after the last catch") else "", ". ",
+    if (!is.null(first_year)) paste0(" and starts from its biomass at the start of ", first_year, ", after the ", first_year - 1, " catch") else "", ". ",
     "Each year, random errors change stock growth",
     if (!is.null(assumptions$growth_cv)) paste0(" (CV ", report_number(100 * assumptions$growth_cv), "%)") else "",
     " and the index seen by the rule",
-    if (!is.null(assumptions$observation_cv)) paste0(" (CV ", report_number(100 * assumptions$observation_cv), "%)") else "",
-    ". The errors are drawn once", if (!is.null(assumptions$seed)) paste0(" from seed ", assumptions$seed) else "", " and reused for every rule.")
-  columns <- c(name = "Model", index = "Index", r = "r (/y)", K = "K (t)", start = paste0("Starting B/K", if (!is.null(first_year)) paste0(" (", first_year, ")") else ""),
-               reference_catch_t = "Reference catch (t/y)")
+    if (!is.null(assumptions$observation_cv)) paste0(" (CV ", report_number(100 * assumptions$observation_cv), "%)") else "", ".")
+  columns <- c(name = "Model", index = "Index", r = "r (per year)", K = "K (t)", msy = "MSY (t)", start = start,
+               ratio = "Reference catch / MSY", reference = "Reference catch (t)")
+  if (shared) columns <- columns[names(columns) != "reference"]
   columns <- columns[vapply(names(columns), function(field) any(vapply(models, function(row) !is.null(row[[field]]) && !identical(row[[field]], ""), logical(1))), logical(1))]
-  report_table(models, columns)
+  report_table(models, columns, formatted = TRUE)
+  report_p(report_mse_reference(result$operating_models))
+  scenarios <- assumptions$scenarios %||% list()
   total <- length(models) * length(scenarios) * (assumptions$replicates %||% 0)
-  report_p("Each rule is tested on ", length(models), " models × ", length(scenarios), " growth scenarios",
-    if (any(nzchar(scenarios))) paste0(" (", report_list(scenarios), ")") else "", " × ", assumptions$replicates, " replicates = ",
-    total, " trials, each ", assumptions$years, " years long. The reference catch is the mean catch of the last three assessment years.")
+  period <- report_mse_period(result$operating_models, assumptions)
+  scenario_text <- report_mse_scenario_list(assumptions, first_year)
+  report_p("Each rule is tested on ", length(models), " models × ", length(scenarios), " growth scenarios × ", assumptions$replicates, " replicates = ",
+    total, " trials", if (nzchar(period)) paste0(", ", period) else "", ". ",
+    if (length(scenario_text) > 1L) paste0("The growth scenarios are ", report_list(scenario_text), ". ") else "",
+    report_mse_seeds(result$error_streams, assumptions))
   streams <- length(result$error_streams)
   report_checks(record, c(if (streams == total) paste0(streams, " saved error streams match the trial design") else
       paste0("Review: ", streams, " saved error streams for ", total, " planned trials"),
@@ -534,44 +636,56 @@ report_mse_prepare_view <- function(result, record) {
   report_next("The constant catch, index and buffered rules run on these same trials.")
 }
 
+report_mse_seeds <- function(streams, assumptions) {
+  seeds <- unlist(lapply(streams, `[[`, "seed"))
+  if (!length(seeds)) return(if (!is.null(assumptions$seed)) paste0("The errors are drawn from seed ", assumptions$seed, " and reused for every rule.") else "")
+  paste0(if (length(unique(seeds)) == length(seeds)) paste0("Each trial has its own seed (", length(seeds), " seeds",
+      if (!is.null(assumptions$seed)) paste0(" derived from ", assumptions$seed) else "", "). ") else "",
+    "The errors are drawn once and reused for every rule.")
+}
+
 # One sentence on what a harvest rule does, from its saved settings.
-report_mse_rule_text <- function(rule, name, description, assumptions, reference_catch = NULL, settings = NULL) {
+report_mse_rule_text <- function(rule, name, description, assumptions, reference_catch = NULL, settings = NULL, first_year = NULL) {
+  # "Index rule" reads as "The index rule" at the start of a sentence; other names stand alone.
+  if (grepl(" rule$", name)) name <- paste("The", report_lower_first(name))
   reference <- if (is.numeric(reference_catch)) paste0(" (", report_tonnes(reference_catch), ")") else ""
   window <- assumptions$index_window %||% 3
-  if (identical(rule, "constant")) return(paste0(name, " keeps the catch at the reference catch", reference, " every year, whatever the index does."))
+  if (identical(rule, "constant")) return(paste0(name, " sets the catch at the reference catch", reference, " every year, whatever the index does."))
   if (identical(rule, "index")) return(paste0(name, " scales the reference catch", reference, " by the mean observed index over the last ", report_words(window),
-    " years divided by its reference level, up to ", report_number(assumptions$maximum_catch_multiple %||% 2), " times the reference catch."))
+    " years divided by its ", if (is.numeric(first_year)) paste0(first_year - window, "–", first_year - 1, " mean (the reference level)") else "reference level",
+    ", up to ", report_times(assumptions$maximum_catch_multiple %||% 2), " the reference catch."))
   if (identical(rule, "buffered")) {
     steps <- assumptions$buffered_steps
     thresholds <- unlist(steps$thresholds); multipliers <- unlist(steps$multipliers)
     buffer <- settings$buffer %||% assumptions$buffer
-    return(paste0(name, " multiplies the reference catch", reference, " by ", report_list(vapply(multipliers, report_number, character(1))),
-      " when the index ratio is below ", report_number(thresholds[1]), ", between ", report_number(thresholds[1]), " and ", report_number(thresholds[2]),
-      ", or above ", report_number(thresholds[2]), "; it then takes ", if (is.numeric(buffer)) paste0(report_number(100 * buffer), "%") else "a buffer",
-      " of that target and limits changes in advised catch to ", report_number(100 * (assumptions$annual_change_limit %||% 0.15)), "% a year."))
+    if (length(thresholds) == 2L && length(multipliers) == 3L)
+      return(paste0(name, " multiplies the reference catch", reference, " by ", report_list(vapply(multipliers, report_number, character(1))),
+        " when the index ratio is below ", report_number(thresholds[1]), ", between ", report_number(thresholds[1]), " and ", report_number(thresholds[2]),
+        ", or above ", report_number(thresholds[2]), "; it then takes ", if (is.numeric(buffer)) paste0(report_number(100 * buffer), "%") else "a buffer",
+        " of that target and limits changes in advised catch to ", report_number(100 * (assumptions$annual_change_limit %||% 0.15)), "% a year."))
   }
   paste0(name, ": ", report_lower_first(sub("\\.$", "", description %||% "saved rule")), ".")
 }
 
-report_mse_tradeoff_table <- function(metrics, assumptions = list()) {
+# Display rounding per column: catch to 100 t, change to 0.1%, percentages whole, B/K two decimals.
+report_mse_tradeoff_table <- function(metrics, assumptions = list(), last_year = NULL) {
+  threshold <- report_scalar(assumptions$depletion_threshold %||% "limit")
+  catch <- function(value) if (is.numeric(value)) formatC(round(value, -2), format = "d", big.mark = ",") else NULL
   rows <- lapply(metrics, function(row) {
-    values <- list(name = row$name, mean_catch_t = row$mean_catch_t, median_catch_t = row$median_catch_t,
-      catch_change_percent = row$catch_change_percent,
-      above = if (is.numeric(row$below_threshold_percent)) 100 - row$below_threshold_percent else NULL,
-      final_B_over_K = row$final_B_over_K)
-    lapply(values, function(value) if (is.numeric(value)) report_number(value, 3) else value)
+    list(name = row$name, mean_catch_t = catch(row$mean_catch_t), median_catch_t = catch(row$median_catch_t),
+      catch_change_percent = if (is.numeric(row$catch_change_percent)) report_fixed(row$catch_change_percent, 1) else NULL,
+      below = if (is.numeric(row$below_threshold_percent)) report_fixed(row$below_threshold_percent, 0) else NULL,
+      final_B_over_K = if (is.numeric(row$final_B_over_K)) report_fixed(row$final_B_over_K) else NULL)
   })
-  columns <- c(name = "Rule", mean_catch_t = "Mean catch (t/y)", median_catch_t = "Median (t/y)",
-    catch_change_percent = "Change (%)", above = "Above limit (%)", final_B_over_K = "Final B/K")
+  final <- if (is.null(last_year)) "Final B/K" else paste("B/K", last_year)
+  columns <- c(name = "Rule", mean_catch_t = "Mean catch (t)", median_catch_t = "Median catch (t)",
+    catch_change_percent = "Change (%)", below = paste0("Below ", threshold, " (%)"), final_B_over_K = final)
   columns <- columns[vapply(names(columns), function(field) any(vapply(rows, function(row) !is.null(row[[field]]), logical(1))), logical(1))]
-  report_table(rows, columns)
-}
-
-report_mse_reading <- function(assumptions) {
-  threshold <- report_scalar(assumptions$depletion_threshold %||% "the limit")
-  report_p("*Reading the table:* mean and median catch are per year, across trials. Change is the total year-to-year change in catch as a percentage of total catch, ",
-    "a measure of catch variability. Above limit is the share of trials in which B/K never fell below the limit reference point of ", threshold,
-    ". Final B/K is the median in the last trial year.")
+  report_table(rows, columns, formatted = TRUE)
+  report_caption(paste0("Catch: mean annual catch of each trial, then the mean or median across trials. ",
+    "Change: sum of absolute year-to-year catch changes, from the reference catch on, as % of total catch (mean across trials). ",
+    "Below ", threshold, ": % of trials with B/K below ", threshold, " in at least one year. ",
+    final, ": median", if (!is.null(last_year)) paste0(" at the end of ", last_year), "."))
 }
 
 report_mse_plots <- function(result, series, bands = NULL) {
@@ -587,64 +701,115 @@ report_mse_plots <- function(result, series, bands = NULL) {
     attr(catch, "bands") <- band("catch_t_p10", "catch_t_p90")
   }
   report_panels({
-    report_plot(status, "B_over_K", "End-year B/K (median)", upper = 1, reference = result$assumptions$depletion_threshold)
-    report_plot(catch, "catch_t", "Catch (t/y, median)", upper = catch_upper)
+    report_plot(status, "B_over_K", "B/K (end of year)", upper = 1, reference = result$assumptions$depletion_threshold)
+    report_plot(catch, "catch_t", "Catch (t)", upper = catch_upper)
   })
 }
+
+report_mse_figure_note <- function(result, trials, banded = FALSE) {
+  assumptions <- result$assumptions
+  multiple <- assumptions$maximum_catch_multiple
+  paste0(if (banded) "Median (line) and 10th–90th percentiles (band)" else "Medians",
+    " across ", if (length(trials) == 1L) paste0(trials, " ") else "", "trials. Dotted line: B/K = ",
+    report_scalar(assumptions$depletion_threshold %||% "limit"), ".",
+    if (is.numeric(multiple)) paste0(" The catch axis runs to ", report_times(multiple), " the reference catch, the upper limit of the index rule.") else "")
+}
+
+report_times <- function(multiple) if (multiple == 2) "twice" else paste(report_number(multiple), "times")
 
 report_mse_boundary <- function(result) {
   if (length(result$boundary_cases)) paste0("Review: assessment cases on search boundaries: ", paste(unlist(result$boundary_cases), collapse = ", ")) else character()
 }
 
+# How the median catch changes over the trial period, and how often the harvest-rate cap applied.
+report_mse_catch_path <- function(rows, metrics, assumptions) {
+  path <- if (report_has(rows, "catch_t") && report_has(rows, "year") && length(rows) > 1L) {
+    first <- rows[[1]]; last <- tail(rows, 1)[[1]]
+    if (round(first$catch_t, -2) == round(last$catch_t, -2)) paste0("Median catch stays at ", report_tonnes(first$catch_t), ". ") else
+      paste0("Median catch ", if (last$catch_t < first$catch_t) "falls" else "rises", " from ", report_tonnes(first$catch_t), " in ", first$year,
+             " to ", report_tonnes(last$catch_t), " in ", last$year, ". ")
+  } else ""
+  cap <- if (is.numeric(metrics$shortfall_trials) && is.numeric(metrics$trials) && !is.null(assumptions$maximum_harvest_rate)) {
+    if (metrics$shortfall_trials > 0) paste0("The ", report_number(100 * assumptions$maximum_harvest_rate), "% harvest-rate cap reduced the catch in at least one year in ",
+      metrics$shortfall_trials, " of ", metrics$trials, " trials.") else "The harvest-rate cap never reduced the catch."
+  } else ""
+  paste0(path, cap)
+}
+
 report_mse_rule_view <- function(result, record) {
   assumptions <- result$assumptions
   metrics <- c(list(name = result$name), result$metrics)
+  first_year <- report_mse_first_year(result$operating_models)
   reference <- if (length(result$operating_models)) result$operating_models[[1]]$reference_catch_t else NULL
+  period <- report_mse_period(result$operating_models, assumptions)
   report_section("Purpose")
-  report_p(report_mse_rule_text(result$rule, result$name %||% "The rule", result$description, assumptions, reference, result$rule_settings))
+  report_p(report_mse_rule_text(result$rule, result$name %||% "The rule", result$description, assumptions, reference, result$rule_settings, first_year))
   report_section("Method")
-  report_p(if (!is.null(result$metrics$trials)) paste0(result$metrics$trials, " trials") else "Trials", if (!is.null(assumptions$years)) paste0(" over ", assumptions$years, " years") else "",
-    ", using the same saved errors and cases from Prepare MSE. ",
-    if (!is.null(assumptions$maximum_harvest_rate)) paste0("Each year's catch is capped at ", 100 * assumptions$maximum_harvest_rate, "% of starting biomass. ") else "",
-    "No assessment is refitted during the trials.")
+  report_p(if (!is.null(result$metrics$trials)) paste0(result$metrics$trials, " trials") else "Trials", if (nzchar(period)) paste0(", ", period) else "",
+    ", using the cases and saved errors from Prepare MSE. ", report_mse_cap(assumptions), "No assessment is refitted during the trials.")
   report_section("Results")
   report_mse_plots(result, setNames(list(result$series), result$name), result$bands)
-  if (length(result$bands)) report_p("Lines are medians across trials; the shaded band holds the middle 80% of trials. The dotted line is the limit, B/K = ",
-    report_scalar(assumptions$depletion_threshold), ".")
-  report_mse_tradeoff_table(list(metrics), assumptions)
-  m <- result$metrics
-  if (!is.null(m$final_B_over_K)) report_p("Median B/K in the final year is ", report_fixed(m$final_B_over_K), ". ",
-    if (round(m$below_threshold_percent) > 0) paste0("In ", report_number(round(m$below_threshold_percent)), "% of trials B/K falls below ",
-      report_scalar(assumptions$depletion_threshold), " in at least one year.")
-    else paste0("B/K stays above ", report_scalar(assumptions$depletion_threshold), " in every trial."),
-    " Mean catch is ", report_tonnes(m$mean_catch_t), " a year.")
-  report_mse_reading(assumptions)
+  report_caption(report_mse_figure_note(result, result$metrics$trials, banded = length(result$bands) > 0L))
+  last_year <- if (report_has(result$series, "year")) tail(result$series, 1)[[1]]$year else NULL
+  report_mse_tradeoff_table(list(metrics), assumptions, last_year)
+  report_p(report_mse_catch_path(result$series, result$metrics, assumptions))
   report_checks(record, report_mse_boundary(result))
-  report_p("These are illustrative trials with simplified cases and errors; the trial fractions are not calibrated management risks.")
   report_next("The results go to the MSE summary, which compares the three rules.")
 }
 
 # ---- Comparison notes -------------------------------------------------------
 
+report_index_letter <- function(name) sub("^CPUE analysis ", "", name)
+
 report_cpue_table <- function(analyses, series = NULL) {
   rows <- lapply(seq_along(analyses), function(i) {
     x <- analyses[[i]]
     values <- if (!is.null(series) && length(series) >= i) series[[i]] else x$series
-    row <- list(analysis = sub("CPUE analysis ", "", names(analyses)[i], fixed = TRUE),
-      used = x$sets_used, excluded = x$sets_excluded, dispersion = x$dispersion,
-      final_index = if (report_has(values, "index")) tail(values, 1)[[1]]$index else NULL)
+    row <- list(analysis = report_index_letter(names(analyses)[i]),
+      used = x$sets_used, excluded = x$sets_excluded, dispersion = if (is.numeric(x$dispersion)) round(x$dispersion) else NULL,
+      final_index = if (report_has(values, "index")) report_fixed(tail(values, 1)[[1]]$index) else NULL)
     lapply(row, function(value) if (is.numeric(value)) report_number(value) else value)
   })
+  final <- if (length(analyses) && report_has(analyses[[1]]$series %||% series[[1]], "year")) paste("Index", tail(analyses[[1]]$series %||% series[[1]], 1)[[1]]$year) else "Final-year index"
   columns <- c(analysis = "Index", used = "Records used", excluded = "Records dropped",
-               dispersion = "Dispersion", final_index = "Final-year index")
+               dispersion = "Dispersion", final_index = final)
   columns <- columns[vapply(names(columns), function(field) any(vapply(rows, function(row) !is.null(row[[field]]), logical(1))), logical(1))]
-  report_table(rows, columns)
+  report_table(rows, columns, formatted = TRUE)
+  report_dispersion_note(lapply(analyses, `[[`, "dispersion"))
 }
 
-report_cpue_creep <- function(analyses) {
-  creep <- unlist(lapply(analyses, `[[`, "effort_creep_per_year"))
-  if (!length(creep)) return("")
-  paste0("Most of the gap comes from the ", report_number(100 * max(creep)), "% a year effort creep assumed for index B.")
+# Value of a saved index in one year, or NA.
+report_index_at <- function(rows, year) {
+  row <- Filter(function(row) row$year == year, rows)
+  if (length(row)) row[[1]]$index else NA_real_
+}
+
+# What the assumed effort creep does to the index, computed from the saved series:
+# the creep divides the index by (1 + rate)^(year - reference year).
+report_cpue_creep <- function(analyses, series = NULL) {
+  if (length(analyses) != 2L) return("")
+  rates <- vapply(analyses, function(x) if (is.numeric(x$effort_creep_per_year)) x$effort_creep_per_year else 0, numeric(1))
+  if (sum(rates > 0) != 1L) return("")
+  with_creep <- which(rates > 0); other <- 3L - with_creep
+  rows <- function(i) if (!is.null(series) && length(series) >= i) series[[i]] else analyses[[i]]$series
+  creep_rows <- rows(with_creep); other_rows <- rows(other)
+  reference <- analyses[[with_creep]]$effort_creep_reference_year
+  if (!report_has(creep_rows, "index") || !report_has(other_rows, "index") || !is.numeric(reference)) return("")
+  years <- intersect(vapply(creep_rows, `[[`, numeric(1), "year"), vapply(other_rows, `[[`, numeric(1), "year"))
+  if (length(years) < 2L) return("")
+  rate <- rates[with_creep]
+  plain <- vapply(years, function(year) report_index_at(creep_rows, year) * (1 + rate)^(year - reference), numeric(1))
+  other_values <- vapply(years, function(year) report_index_at(other_rows, year), numeric(1))
+  creep_values <- vapply(years, function(year) report_index_at(creep_rows, year), numeric(1))
+  last <- length(years)
+  name <- paste("index", report_index_letter(names(analyses)[with_creep]))
+  base <- paste("index", report_index_letter(names(analyses)[other]))
+  terms <- vapply(analyses[c(with_creep, other)], function(x) sub("^.*: *year *\\+ *", "", x$method %||% ""), character(1))
+  structure <- if (all(nzchar(terms)) && terms[1] != terms[2]) paste0(" The remaining difference comes from fitting ", terms[1], " rather than ", terms[2], " effects.") else ""
+  paste0("Without the assumed creep, ", name, " would be ", report_fixed(plain[last]), " in ", years[last], " (", base, ": ",
+    report_fixed(other_values[last]), "); the creep lowers it by ", report_number(round(100 * (1 - 1 / (1 + rate)^(years[last] - reference)))),
+    "% by ", years[last], ". The mean absolute difference between the indices is ", report_fixed(mean(abs(creep_values - other_values))),
+    " with the creep and ", report_fixed(mean(abs(plain - other_values))), " without it.", structure)
 }
 
 report_cpue_compare <- function(series) {
@@ -652,11 +817,13 @@ report_cpue_compare <- function(series) {
   a <- series[[1]]; b <- series[[2]]
   years <- intersect(vapply(a, `[[`, numeric(1), "year"), vapply(b, `[[`, numeric(1), "year"))
   if (!length(years)) return("")
-  value <- function(rows, year) Filter(function(row) row$year == year, rows)[[1]]$index
-  gaps <- vapply(years, function(year) abs(value(a, year) - value(b, year)), numeric(1))
-  last <- max(years); widest <- years[which.max(gaps)]
-  paste0("Both indices equal 1 in their first year. In ", last, " index A is ", report_fixed(value(a, last)), " and index B is ",
-         report_fixed(value(b, last)), ". The largest difference in any year is ", report_fixed(max(gaps)), " (", widest, ").")
+  gaps <- vapply(years, function(year) abs(report_index_at(a, year) - report_index_at(b, year)), numeric(1))
+  last <- max(years); first <- min(years); widest <- years[which.max(gaps)]
+  ends <- c(report_index_at(a, last) / report_index_at(a, first), report_index_at(b, last) / report_index_at(b, first))
+  verb <- if (all(ends < 1)) "Both indices fall" else if (all(ends > 1)) "Both indices rise" else "The indices go"
+  paste0(verb, " from 1 in ", first, " to ", report_fixed(report_index_at(a, last)), " (index ", report_index_letter(names(series)[1]), ") and ",
+         report_fixed(report_index_at(b, last)), " (index ", report_index_letter(names(series)[2]), ") in ", last,
+         ". The largest difference in any year is ", report_fixed(max(gaps)), " (", widest, ").")
 }
 
 report_case_index <- function(case) {
@@ -669,8 +836,13 @@ report_percent <- function(value, base) {
   formatC(100 * (value / base - 1), format = "f", digits = 1)
 }
 
-# K, current B/K and MSY for every case, with the change from the base case (A1).
-report_assessment_table <- function(result) {
+report_case_status <- function(result, case) {
+  rows <- result$series[[case]]
+  if (length(rows)) tail(rows, 1)[[1]]$B_over_K else NULL
+}
+
+# K, MSY and final B/K for every case; the comparison note adds K relative to the base case (A1).
+report_assessment_table <- function(result, relative = TRUE) {
   cases <- lapply(result$diagnostics, function(row) {
     series <- result$series[[row$case]]
     last <- if (length(series)) tail(series, 1)[[1]] else NULL
@@ -681,56 +853,64 @@ report_assessment_table <- function(result) {
   base <- Filter(function(row) identical(row$case, "Assessment A1"), cases)
   base <- if (length(base)) base[[1]] else cases[[1]]
   year <- base$year
+  big <- function(value) if (is.numeric(value)) report_column(list(signif(value, 3)))$text else NULL
   rows <- lapply(cases, function(row) {
-    list(case = sub("^Assessment ", "", row$case), index = row$index, r = row$r,
-         K = if (is.numeric(row$K)) signif(row$K, 3) else NULL, status = row$status,
-         msy = if (is.numeric(row$msy)) signif(row$msy, 3) else NULL,
-         dK = report_percent(row$K, base$K), dstatus = report_percent(row$status, base$status), dmsy = report_percent(row$msy, base$msy))
+    list(case = sub("^Assessment ", "", row$case), index = row$index, r = if (is.numeric(row$r)) report_fixed(row$r) else NULL,
+         K = big(row$K), msy = big(row$msy), status = if (is.numeric(row$status)) report_fixed(row$status) else NULL,
+         dK = if (relative) report_percent(row$K, base$K) else NULL)
   })
   short <- sub("^Assessment ", "", base$case)
-  columns <- c(case = "Case", index = "Index", r = "r (/y)", K = "K (t)",
-               status = if (is.null(year)) "Final B/K" else paste0("B/K ", year), msy = "MSY (t)",
-               dK = paste0("K vs ", short, " (%)"), dstatus = paste0("B/K vs ", short, " (%)"), dmsy = paste0("MSY vs ", short, " (%)"))
+  columns <- c(case = "Case", index = "Index", r = "r (per year)", K = "K (t)", msy = "MSY (t)",
+               status = if (is.null(year)) "Final B/K" else paste0("B/K ", year), dK = paste0("K vs ", short, " (%)"))
   columns <- columns[vapply(names(columns), function(field) any(vapply(rows, function(row) !is.null(row[[field]]) && !identical(row[[field]], ""), logical(1))), logical(1))]
-  report_table(rows, columns)
+  report_table(rows, columns, formatted = TRUE)
 }
 
-# One plain sentence on what the index choice and the growth rate each change.
+# What the index choice and the growth rate each change, from the saved fits.
 report_assessment_effects <- function(result) {
-  find <- function(case) Filter(function(row) identical(row$case, case), result$diagnostics)
-  status <- function(case) { rows <- result$series[[case]]; if (length(rows)) tail(rows, 1)[[1]]$B_over_K else NULL }
-  a1 <- find("Assessment A1"); b1 <- find("Assessment B1"); a2 <- find("Assessment A2")
-  if (!length(a1) || !length(b1)) return("")
-  a1 <- a1[[1]]; b1 <- b1[[1]]
+  cases <- vapply(result$diagnostics, function(row) as.character(row$case), character(1))
+  find <- function(case) { row <- Filter(function(row) identical(row$case, case), result$diagnostics); if (length(row)) row[[1]] else NULL }
+  a1 <- find("Assessment A1"); b1 <- find("Assessment B1")
+  if (is.null(a1) || is.null(b1)) return(character())
   year <- tail(result$series[["Assessment A1"]], 1)[[1]]$year
-  index_text <- paste0("With r = ", report_number(a1$r), ", index B gives a K ", abs(as.numeric(report_percent(b1$K, a1$K))), "% ",
-    if (b1$K < a1$K) "lower" else "higher", " than index A and a ", year, " B/K of ", report_fixed(status("Assessment B1")),
-    " against ", report_fixed(status("Assessment A1")), ".")
-  growth_text <- if (length(a2)) {
-    a2 <- a2[[1]]
-    paste0(" Raising r from ", report_number(a1$r), " to ", report_number(a2$r), " lowers K by ", abs(as.numeric(report_percent(a2$K, a1$K))),
-           "% but changes ", year, " B/K by only ", report_fixed(abs(status("Assessment A2") - status("Assessment A1"))), ".")
+  index_text <- paste0("With r = ", report_fixed(a1$r), ", index B gives a K ", abs(as.numeric(report_percent(b1$K, a1$K))), "% ",
+    if (b1$K < a1$K) "lower" else "higher", " than index A, and ", year, " B/K of ", report_fixed(report_case_status(result, "Assessment B1")),
+    " against ", report_fixed(report_case_status(result, "Assessment A1")), ".")
+  # Pairs of cases that differ only in r: X1 (lower r) and X2 (higher r) for each index.
+  pairs <- Filter(Negate(is.null), lapply(c("A", "B"), function(letter) {
+    low <- find(paste0("Assessment ", letter, "1")); high <- find(paste0("Assessment ", letter, "2"))
+    if (is.null(low) || is.null(high) || !is.numeric(low$r) || !is.numeric(high$r)) return(NULL)
+    list(letter = letter, low = low, high = high,
+         dK = 100 * (high$K / low$K - 1),
+         dB = report_case_status(result, high$case) - report_case_status(result, low$case))
+  }))
+  growth_text <- if (length(pairs)) {
+    rs <- unique(unlist(lapply(pairs, function(pair) c(pair$low$r, pair$high$r))))
+    changes <- vapply(pairs, function(pair) paste0(report_fixed(abs(pair$dK), 1), "% (index ", pair$letter, ")"), character(1))
+    largest <- max(abs(vapply(pairs, `[[`, numeric(1), "dB")))
+    paste0(if (length(rs) == 2L) paste0("Raising r from ", report_fixed(min(rs)), " to ", report_fixed(max(rs))) else "Raising r",
+      " ", if (all(vapply(pairs, `[[`, numeric(1), "dK") < 0)) "lowers" else "changes", " K by ", report_list(changes),
+      " and changes ", year, " B/K by at most ", report_fixed(largest, 3), ".")
   } else ""
-  paste0(index_text, growth_text)
+  c(index_text, growth_text)
 }
 
 report_assessment_figures <- function(result) {
   base <- if ("Assessment A1" %in% names(result$series)) "Assessment A1" else names(result$series)[1]
   short <- sub("^Assessment ", "", base)
   report_panels({
-    report_plot(result$series, "B_over_K", "Start-of-year B/K", upper = 1)
-    report_difference_plot(result$series, "B_over_K", paste0("B/K difference from ", short, " (%)"), base)
+    report_plot(result$series, "B_over_K", "B/K (start of year)", upper = 1)
+    report_difference_plot(result$series, "B_over_K", paste0("B/K difference from ", short), base)
   })
 }
-
 
 report_assessment_range <- function(result) {
   K <- unlist(lapply(result$diagnostics, `[[`, "K"))
   final <- unlist(lapply(result$series, function(rows) if (length(rows)) tail(rows, 1)[[1]]$B_over_K))
   year <- unlist(lapply(result$series, function(rows) if (length(rows)) tail(rows, 1)[[1]]$year))
   if (!length(K) || !length(final)) return("")
-  paste0("Estimated K ranges from ", report_tonnes(min(K)), " to ", report_tonnes(max(K)), ". Biomass at the start of ",
-         if (length(year)) max(year) else "the final year", " is between ", report_fixed(min(final)), " and ", report_fixed(max(final)), " of K.")
+  paste0("Estimated K ranges from ", report_tonnes(min(K)), " to ", report_tonnes(max(K)), ". B/K at the start of ",
+         if (length(year)) max(year) else "the final year", " ranges from ", report_fixed(min(final)), " to ", report_fixed(max(final)), ".")
 }
 
 report_assessment_checks <- function(result) {
@@ -740,47 +920,72 @@ report_assessment_checks <- function(result) {
     paste0(cases, ": ", vapply(result$diagnostics, report_fit_checks, character(1)))
 }
 
-report_mse_tradeoff <- function(metrics, assumptions = list()) {
-  if (length(metrics) < 2L) return("")
+# Main findings of the management trials, computed from the saved metrics and median series.
+report_mse_findings <- function(metrics, series, models, assumptions) {
   value <- function(field) vapply(metrics, function(row) as.numeric(row[[field]] %||% NA), numeric(1))
   names <- vapply(metrics, function(row) as.character(row$name), character(1))
-  catch <- value("mean_catch_t"); status <- value("final_B_over_K"); low <- value("below_threshold_percent"); change <- value("catch_change_percent")
-  if (anyNA(c(catch, status))) return("")
-  most <- which.max(catch); safest <- which.max(status)
+  keys <- vapply(metrics, function(row) as.character(row$rule %||% ""), character(1))
+  catch <- value("mean_catch_t"); status <- value("final_B_over_K"); low <- value("below_threshold_percent")
+  change <- value("catch_change_percent"); capped <- value("shortfall_trials"); trials <- value("trials")
+  if (length(metrics) < 2L || anyNA(c(catch, status))) return(character())
   threshold <- report_scalar(assumptions$depletion_threshold %||% "the limit")
-  first <- paste0(names[most], " gives the most catch (mean ", report_tonnes(catch[most]), " a year)",
-    if (which.min(status) == most) paste0(" but leaves the stock lowest (final B/K ", report_fixed(status[most]), ").") else ".")
-  second <- if (safest != most) paste0(" ", names[safest], " leaves the stock highest (final B/K ", report_fixed(status[safest]), ") for ",
-    report_number(round(100 * (1 - catch[safest] / catch[most]))), "% less catch.") else ""
-  steady <- if (anyNA(change)) NA_integer_ else which.min(change)
-  worst <- if (anyNA(low)) NA_integer_ else which.max(low)
-  third <- if (is.na(steady)) "" else if (!is.na(worst) && low[worst] > 0 && worst == steady)
-    paste0(" ", names[steady], " also has the steadiest catches, but in ", report_number(round(low[worst])), "% of trials B/K falls below ", threshold, " at least once.")
-  else if (!is.na(worst) && low[worst] > 0)
-    paste0(" ", names[steady], " has the steadiest catches; under ", names[worst], " B/K falls below ", threshold, " at least once in ", report_number(round(low[worst])), "% of trials.")
-  else paste0(" ", names[steady], " has the steadiest catches; no rule lets B/K fall below ", threshold, " in any trial.")
-  paste0(first, second, third)
+  final_catch <- vapply(names, function(name) {
+    rows <- series[[name]]
+    if (report_has(rows, "catch_t")) tail(rows, 1)[[1]]$catch_t else NA_real_
+  }, numeric(1))
+  last_year <- { rows <- series[[names[1]]]; if (report_has(rows, "year")) tail(rows, 1)[[1]]$year else NULL }
+  lowest <- which.min(status)
+  catches <- unlist(lapply(models, `[[`, "reference_catch_t"))
+  msy <- vapply(models, report_msy, numeric(1))
+  above <- length(catches) && !anyNA(msy) && length(unique(round(catches))) == 1L && all(catches[1] > msy)
+  first <- paste0(if (identical(keys[lowest], "constant") && above) paste0("The reference catch (", report_tonnes(catches[1]), ") is above MSY in all ",
+      report_words(length(msy)), " cases. Held constant, it leaves") else paste0(names[lowest], " leaves"),
+    " median B/K at ", report_fixed(status[lowest]), if (!is.null(last_year)) paste0(" in ", last_year) else "",
+    if (!is.na(low[lowest]) && low[lowest] > 0) paste0(", and B/K falls below ", threshold, " at least once in ", report_number(round(low[lowest])), "% of trials") else "",
+    ".", if (!is.na(capped[lowest]) && capped[lowest] > 0) paste0(" The harvest-rate cap reduces the catch in ", capped[lowest], " of ", trials[lowest], " trials",
+      if (!is.na(final_catch[lowest])) paste0(", and median catch is ", report_tonnes(final_catch[lowest]), if (!is.null(last_year)) paste0(" in ", last_year) else "") else "", ".") else "")
+  others <- setdiff(seq_along(metrics), lowest)
+  most <- which.max(catch)
+  named <- report_upper_first(report_list(paste("the", vapply(names[others], report_lower_first, character(1)))))
+  second <- if (length(others)) paste0(named, if (length(others) > 1L) " end with median B/K of " else " ends with median B/K of ",
+    report_list(vapply(status[others], report_fixed, character(1))),
+    if (lowest == most) paste0(", for ", report_list(paste0(vapply(others, function(i) report_number(round(100 * (1 - catch[i] / catch[most]))), character(1)), "%")),
+      " less mean catch than ", report_lower_first(names[most])) else "",
+    if (!anyNA(final_catch[others])) paste0("; median catch in ", last_year %||% "the final year", " is ",
+      report_list(vapply(final_catch[others], report_tonnes, character(1)))) else "", ".") else ""
+  index <- match("index", keys); buffered <- match("buffered", keys)
+  third <- if (!is.na(index) && !is.na(buffered) && !anyNA(change[c(index, buffered)])) {
+    limit <- report_number(100 * (assumptions$annual_change_limit %||% 0.15))
+    if (change[buffered] >= change[index]) paste0("The ", report_lower_first(names[buffered]), " does not give steadier catches than the ", report_lower_first(names[index]),
+      " (change ", report_fixed(change[buffered], 1), "% against ", report_fixed(change[index], 1), "%): when the index crosses a step, its catch moves by up to ",
+      limit, "% a year. Its buffer lowers the catch level, not its variability.")
+    else paste0("The ", report_lower_first(names[buffered]), " gives steadier catches than the ", report_lower_first(names[index]),
+      " (change ", report_fixed(change[buffered], 1), "% against ", report_fixed(change[index], 1), "%).")
+  } else ""
+  c(first, second, third)
 }
 
 report_summary_view <- function(job, result, record) {
   if (job == "cpue_summary") {
     report_section("Purpose")
     report_p("Compare CPUE indices A and B before they go to the assessment.")
-    report_section("Results")
-    report_plot(result$series, "index", "CPUE relative to first year")
-    report_cpue_table(result$analyses, result$series)
-    report_p(report_cpue_compare(result$series), " ", report_cpue_creep(result$analyses))
-    report_checks(record, report_cpue_diagnostics(result$analyses))
     report_cpue_scope(record, result$series[[1]])
+    report_section("Results")
+    report_plot(result$series, "index", "Relative CPUE")
+    report_caption(paste0("Standardised indices, each scaled to 1 in its first year."))
+    report_cpue_table(result$analyses, result$series)
+    report_p(report_cpue_compare(result$series), " ", report_cpue_creep(result$analyses, result$series))
+    report_checks(record, report_cpue_diagnostics(result$analyses))
     report_next("Both indices go to the assessment team. The CPUE report sets out the methods and results.")
   } else if (job == "assessment_summary") {
     report_section("Purpose")
     report_p("Compare the four assessment fits: two CPUE indices (A and B), each with two fixed growth rates.")
     report_section("Results")
     report_assessment_figures(result)
+    report_caption("Left: B/K for each case. Right: difference in B/K from case A1.")
     report_assessment_table(result)
-    report_p("MSY is rK/4 for the Schaefer model. Percent columns compare each case with A1; the right-hand panel shows the B/K comparison year by year. ",
-             report_assessment_effects(result))
+    report_caption("MSY = rK/4 for the Schaefer model. Last column: change in K from case A1.")
+    report_p(paste(report_assessment_effects(result), collapse = " "))
     report_checks(record, report_assessment_checks(result))
     report_next("All four fits go to the management trials. The assessment report sets out the methods and results.")
   } else {
@@ -788,14 +993,15 @@ report_summary_view <- function(job, result, record) {
     series <- result$series
     rule_names <- vapply(metrics, function(row) row$name, character(1))
     if (all(rule_names %in% names(series))) series <- series[rule_names]
+    trials <- unique(unlist(lapply(metrics, `[[`, "trials")))
+    last_year <- { rows <- series[[1]]; if (report_has(rows, "year")) tail(rows, 1)[[1]]$year else NULL }
     report_section("Purpose")
     report_p("Compare the three harvest rules on the same simulated futures.")
     report_section("Results")
     report_mse_plots(result, series)
-    report_p("Lines are medians across trials. The dotted line is the limit, B/K = ", report_scalar(result$assumptions$depletion_threshold %||% "limit"), ".")
-    report_mse_tradeoff_table(metrics, result$assumptions)
-    report_p(report_mse_tradeoff(metrics, result$assumptions))
-    report_mse_reading(result$assumptions)
+    report_caption(report_mse_figure_note(result, trials))
+    report_mse_tradeoff_table(metrics, result$assumptions, last_year)
+    report_p(paste(report_mse_findings(metrics, series, result$operating_models, result$assumptions), collapse = " "))
     report_checks(record, report_mse_boundary(result))
     report_next("The MSE report sets out these results for discussion.")
   }
@@ -832,15 +1038,15 @@ report_full_view <- function(job, result, record) {
     first <- if (length(result$series)) result$series[[1]] else NULL
     years <- report_years(first)
     analyses <- result$analyses
-    style$label <- "STAGE REPORT · CPUE TEAM TO ASSESSMENT TEAM"
     report_title_block(style, paste0("Albacore longline CPUE indices", if (nzchar(years)) paste0(", ", years) else ""), record,
-                       if (nzchar(years)) years else NULL, "A short report for the assessment team")
+                       if (nzchar(years)) years else NULL, "Report to the assessment team")
     used <- unlist(lapply(analyses, `[[`, "sets_used"))
     checks <- report_cpue_diagnostics(analyses)
-    report_box("Key results", c(
-      paste0("Two standardised CPUE indices (A and B) were estimated", if (length(used)) paste0(" from ", report_number(max(used)), " aggregated longline records") else "", "."),
-      paste(report_cpue_compare(result$series), report_cpue_creep(analyses)),
-      if (!any(grepl("^Review", checks))) "Both models converged and passed the numerical checks." else "One or more models need review; see Checks."), numbered = TRUE)
+    report_summary(c(
+      paste0("Two standardised CPUE indices (A and B) were estimated", if (length(used)) paste0(" from ", report_number(max(used)), " aggregated longline records") else "",
+             ". ", report_cpue_compare(result$series)),
+      report_cpue_creep(analyses, result$series),
+      if (any(grepl("^Review", checks))) "One or more models need review; see Checks." else ""))
     report_section("1 Data")
     scope <- report_scope_text(record)
     report_p(if (!is.null(scope)) paste0("Public aggregated longline records: ", scope, if (nzchar(years)) paste0(", ", years) else "", ". ") else "",
@@ -854,91 +1060,89 @@ report_full_view <- function(job, result, record) {
       report_rate_plot(result$series[[1]], "Analysis A", upper)
       report_rate_plot(result$series[[2]], "Analysis B", upper)
     }) else report_rate_plot(result$series[[1]])
+    creep <- Filter(function(x) is.numeric(x$effort_creep_per_year) && x$effort_creep_per_year > 0, analyses)
+    report_caption(paste0("Figure 1. Standardised and nominal CPUE (fish per 1,000 hooks) from analyses A and B.",
+      if (length(creep)) paste0(" With effort creep, standardised CPUE is per 1,000 hooks of ", creep[[1]]$effort_creep_reference_year %||% "first-year", " fishing power.") else ""))
+    report_caption("Table 1. Records used and the final-year relative index for each analysis.")
     report_cpue_table(analyses, result$series)
-    report_p(report_dispersion(lapply(analyses, `[[`, "dispersion")))
     report_checks(record, checks)
     report_section("4 Limitations")
     report_p("The index covers one fleet in a few fixed areas, not the whole stock. The records are aggregated, so vessel effects cannot be estimated. No confidence intervals are given.",
-             if (any(vapply(analyses, function(x) is.numeric(x$effort_creep_per_year), logical(1)))) " The effort creep rate for index B is a teaching assumption; the true rate for this fleet is unknown." else "",
-             if (!is.null(scope)) paste0(" Data used: ", scope, if (nzchar(years)) paste0(", ", years) else "", ".") else "")
-    report_section("5 Handover to the assessment team")
-    report_box("Handover", c("Indices A and B are handed over in this run's saved results, each scaled to 1 in its first year.",
-      "The assessment fits each index with two fixed growth rates.",
-      "Checksums of every input and output are in the run record.",
-      "Demonstration only: not for management use."), outline = TRUE)
+             if (any(vapply(analyses, function(x) is.numeric(x$effort_creep_per_year), logical(1)))) " The effort creep rate for index B is assumed; the true rate for this fleet is unknown." else "")
+    report_section("5 Handed to the assessment team")
+    report_p("Indices A and B, each scaled to 1 in ", report_reference_year(analyses[[1]]), ", are in this run's saved results; the run record lists checksums of every input and output. ",
+      "The assessment fits each index with two fixed growth rates.")
   } else if (job == "assessment_report") {
     first <- if (length(result$series)) result$series[[1]] else NULL
     years <- report_years(first)
-    rates <- unique(unlist(lapply(result$diagnostics, `[[`, "r")))
-    style$label <- "STAGE REPORT · ASSESSMENT TEAM TO MSE TEAM"
-    report_title_block(style, "Albacore stock assessment with a teaching model", record, if (nzchar(years)) years else NULL, "A short report for the management trials team")
+    first_year <- if (report_has(first, "year")) first[[1]]$year else NULL
+    report_title_block(style, "Albacore stock assessment with a teaching model", record, if (nzchar(years)) years else NULL, "Report to the management trials team")
     check <- report_assessment_checks(result)
-    report_box("Key results", c(
-      paste0(report_upper_first(report_words(length(result$diagnostics))), " cases were fitted: CPUE index A or B, with r fixed at ",
-             report_list(vapply(sort(rates), report_number, character(1))), " per year."),
-      report_assessment_range(result),
-      report_assessment_effects(result),
-      if (length(check) == 1L && !grepl("^Review|: ", check)) "All fits converged and passed the numerical checks." else "One or more fits need review; see Checks."), numbered = TRUE)
+    report_summary(c(report_assessment_range(result), report_assessment_effects(result),
+      if (length(check) == 1L && !grepl("^Review|: ", check)) "" else "One or more fits need review; see Checks."))
     report_section("1 Data")
     report_p("Each case uses one CPUE index from the CPUE report and the annual catch series", if (nzchar(years)) paste0(" (", years, ")") else "",
-             ", in tonnes. Selected-fleet CPUE and stock-wide catches are combined only to illustrate the workflow.")
+             ", in tonnes. The index comes from one fleet and the catches from the whole stock; stock-wide catches are paired with that index only to show the workflow.")
     report_section("2 Methods")
-    report_p("Schaefer surplus-production model with annual steps. Biomass starts at carrying capacity K. Only K is estimated, by least squares on the log index; catchability q follows directly from K. The intrinsic growth rate r is fixed in each case. Index B assumes 1% a year effort creep, so it declines faster than index A.")
+    rates <- unique(unlist(lapply(result$diagnostics, `[[`, "r")))
+    report_p(report_assessment_method(first_year), " The intrinsic growth rate r is fixed",
+      if (length(rates)) paste0(" at ", report_list(vapply(sort(rates), report_fixed, character(1))), " per year") else "",
+      ", giving ", report_words(length(result$diagnostics)), " cases. MSY = rK/4.")
     report_section("3 Results")
     report_assessment_figures(result)
-    report_assessment_table(result)
-    report_p("MSY is rK/4. Percent columns compare each case with A1. ", report_assessment_effects(result))
+    report_caption("Figure 1. Left: B/K at the start of each year for the four cases. Right: difference in B/K from case A1.")
+    report_caption("Table 1. Estimated K, MSY and B/K in the final year.")
+    report_assessment_table(result, relative = FALSE)
     report_checks(record, check)
     report_section("4 Limitations")
-    report_p("This is a teaching model. Growth is fixed rather than estimated, there are no confidence intervals, and the fits have not been checked against a real stock assessment.")
-    report_section("5 Handover to the MSE team")
-    report_box("Handover", c("All four fitted cases (r, K, q and current biomass) are handed over in this run's saved results.",
-      "The MSE team uses them as simulated stocks, with equal weight.",
-      "Checksums of every input and output are in the run record.",
-      "Demonstration only: not for management use."), outline = TRUE)
+    report_p("This is a teaching model. Biomass in ", first_year %||% "the first year", " is assumed equal to K, so B/K is relative to that starting biomass. ",
+      "Growth is fixed rather than estimated. The four cases show how much the results depend on the index and on r; they are a sensitivity analysis, not an uncertainty interval, and no confidence intervals are given.")
+    report_section("5 Handed to the management trials team")
+    report_p("The four fits (r, K, q and the biomass after the last catch) are in this run's saved results; the run record lists checksums of every input and output. ",
+      "The management trials use them, with equal weight, as operating models.")
   } else {
     metrics <- result$metrics
     series <- result$series
     rule_names <- vapply(metrics, function(row) row$name, character(1))
     if (all(rule_names %in% names(series))) series <- series[rule_names]
     assumptions <- result$assumptions
-    style$label <- "STAGE REPORT · MSE TEAM TO MANAGERS"
-    report_title_block(style, "Management trials of three harvest rules", record, NULL, "A short report for managers, for discussion")
+    models <- result$operating_models
+    first_year <- report_mse_first_year(models)
+    period <- report_mse_period(models, assumptions)
     trials <- unique(unlist(lapply(metrics, `[[`, "trials")))
-    report_box("Key results", c(
-      paste0("Three harvest rules were tested on the same ", if (length(trials) == 1L) paste0(trials, " ") else "", "simulated futures",
-             if (!is.null(assumptions$years)) paste0(" of ", assumptions$years, " years") else "", "."),
-      report_mse_tradeoff(metrics, assumptions),
-      "The trials show the trade-off between catch and stock status; they are not advice."), numbered = TRUE)
+    last_year <- { rows <- series[[1]]; if (report_has(rows, "year")) tail(rows, 1)[[1]]$year else NULL }
+    report_title_block(style, "Management trials of three harvest rules", record, NULL, "Report to managers, for discussion")
+    report_summary(report_mse_findings(metrics, series, models, assumptions))
     report_section("1 Trials")
-    report_p("Each rule starts from the four fitted assessment cases", if (length(assumptions$scenarios)) paste0(", under ", report_words(length(assumptions$scenarios)), " growth scenarios") else "",
-      ". All rules use the same saved errors and cases, so differences come from the rules alone. ",
-      if (!is.null(assumptions$maximum_harvest_rate)) paste0("Each year's catch is capped at ", 100 * assumptions$maximum_harvest_rate, "% of starting biomass. ") else "",
-      "No assessment is refitted during the trials.")
+    scenario_text <- report_mse_scenarios(assumptions, first_year)
+    report_p("Each rule is tested on the ", report_words(length(models)), " fitted assessment cases",
+      if (nzchar(scenario_text)) paste0(" under ", scenario_text) else "", ". ",
+      if (is.numeric(assumptions$replicates)) paste0("Each combination has ", assumptions$replicates, " replicates",
+        if (length(trials) == 1L) paste0(", giving ", trials, " trials") else "", if (nzchar(period)) paste0(" over ", period) else "", ". ") else "",
+      "All rules use the same saved errors, so differences come from the rules alone. ",
+      report_mse_reference(models), " ", report_mse_cap(assumptions), "No assessment is refitted during the trials.")
     report_section("2 Harvest rules")
     rules <- result$rules
-    reference <- if (length(result$operating_models)) result$operating_models[[1]]$reference_catch_t else NULL
+    reference <- if (length(models)) models[[1]]$reference_catch_t else NULL
     if (length(rules)) {
       keys <- names(rules) %||% rep("", length(rules))
       order <- order(match(vapply(rules, `[[`, character(1), "name"), rule_names))
       report_p(paste0(vapply(order, function(i) report_mse_rule_text(keys[i], rules[[i]]$name, rules[[i]]$description, assumptions,
-        if (i == order[1]) reference else NULL, rules[[i]]$settings), character(1)), collapse = " "))
+        if (i == order[1]) reference else NULL, rules[[i]]$settings, first_year), character(1)), collapse = " "))
     }
     else report_p("Constant catch holds the reference catch; the index rule follows recent observed CPUE; the buffered rule adds its step, buffer and limit on annual change.")
     report_section("3 Results")
     report_mse_plots(result, series)
-    report_p("Lines are medians across trials; the dotted line is the limit, B/K = ", report_scalar(assumptions$depletion_threshold %||% "limit"), ".")
-    report_mse_tradeoff_table(metrics, assumptions)
-    report_mse_reading(assumptions)
+    report_caption(paste0("Figure 1. ", report_mse_figure_note(result, trials)))
+    report_caption("Table 1. Catch and stock status under each rule.")
+    report_mse_tradeoff_table(metrics, assumptions, last_year)
     report_checks(record, report_mse_boundary(result))
     report_section("4 Limitations")
-    report_p("The trials use a simple teaching model with made-up error levels. The four cases are not weighted by how likely they are, and the trial fractions are not calibrated management risks.")
-    report_section("5 Handover")
-    report_box("Handover", c("These results are for discussing how harvest rules can be compared.",
-      "Checksums of every input and output are in the run record.",
-      "Demonstration only: not for management use."), outline = TRUE)
+    report_p("The trials use a simple model with assumed error levels",
+      if (!is.null(assumptions$growth_cv) && !is.null(assumptions$observation_cv)) paste0(" (growth CV ", report_number(100 * assumptions$growth_cv),
+        "%, index CV ", report_number(100 * assumptions$observation_cv), "%)") else "",
+      ". The four cases are not weighted by how likely they are, so the trial percentages are not calibrated risks.")
   }
-  if (report_public(record, result)) report_p("Data: public aggregated WCPFC/SPC statistics; see the record below for sources.")
   report_inputs(record)
   report_record(record)
 }
@@ -1002,12 +1206,19 @@ report_draw <- function(series, field, label, points = character(), upper = NULL
           pch = symbols[i], cex = 0.5, col = colours[i], lty = line_types[i], lwd = 1.8)
   }
   if (!is.null(panel_title)) mtext(panel_title, side = 3, line = 2.6, cex = 0.95, font = 2)
-  legend("top", names(series), col = colours, lty = ifelse(names(series) %in% points, NA, line_types),
-         pch = if (overlay) ifelse(names(series) %in% points, symbols, NA) else symbols, lwd = 1.8, ncol = min(2, length(series)), inset = c(0, -0.20),
-         bty = "n", xpd = NA, cex = 0.80)
+  # A single series needs no legend: the axis label names it. Several series go in
+  # one row, in the order they are listed in the tables.
+  if (length(series) > 1L)
+    legend("top", report_series_label(names(series)), col = colours, lty = ifelse(names(series) %in% points, NA, line_types),
+           pch = if (overlay) ifelse(names(series) %in% points, symbols, NA) else symbols, lwd = 1.8,
+           horiz = length(series) <= 4L, ncol = if (length(series) <= 4L) 1L else 2L, inset = c(0, -0.20),
+           x.intersp = 0.6, text.width = NULL, seg.len = 2.2, bty = "n", xpd = NA, cex = 0.80)
 }
 
-# Percent difference of each case from the first (base) case, year by year. The
+# Short legend names: "CPUE analysis A" -> "Index A", "Assessment A1" -> "A1".
+report_series_label <- function(names) sub("^Assessment ", "", sub("^CPUE analysis ", "Index ", names))
+
+# Difference of each case from the first (base) case, year by year. The
 # y-axis spans only the differences, so small gaps between fits are visible.
 report_difference_plot <- function(series, field, label, base = names(series)[1]) {
   valid <- vapply(series, function(rows) report_has(rows, "year") && report_has(rows, field), logical(1))
@@ -1019,7 +1230,7 @@ report_difference_plot <- function(series, field, label, base = names(series)[1]
     Filter(Negate(is.null), lapply(rows, function(row) {
       position <- match(row$year, years)
       if (is.na(position)) return(NULL)
-      list(year = row$year, difference = 100 * (row[[field]] / reference[[position]][[field]] - 1))
+      list(year = row$year, difference = row[[field]] - reference[[position]][[field]])
     }))
   })
   report_draw(differences, "difference", label, reference = 0)
@@ -1055,8 +1266,8 @@ report_data_plot <- function(rows, catch = NULL, field = "hooks") {
   }
   report_panels({
     report_plot(first, field, label)
-    if (length(catch)) report_plot(list(Catch = catch), "catch_t", "Catch (t/y)") else {
-      report_plot(list(Fish = annual), "catch_n", "Catch (fish)")
+    if (length(catch)) report_plot(list(Catch = catch), "catch_t", "Stock-wide catch (t)") else {
+      report_plot(list(Fish = annual), "catch_n", "Albacore caught (fish)")
     }
   })
 }
@@ -1133,7 +1344,12 @@ report_record <- function(record) {
     provider <- record$data_source$provider
     if (is.null(provider) && any(grepl("wcpfc.int", urls, fixed = TRUE))) provider <- "WCPFC/SPC public statistics"
     if (!is.null(provider)) cat("Data: ", provider, ". ", sep = "")
-    if (length(urls)) cat(paste(vapply(seq_along(urls), function(i) paste0("[Source ", i, "](", urls[i], ")"), character(1)), collapse = " · "), ".", sep = "")
+    # Each source is named by its title if saved, otherwise by its file name.
+    labels <- vapply(urls, function(url) {
+      source <- Filter(function(item) identical(item$url, url), sources)[[1]]
+      as.character(source$title %||% basename(url))
+    }, character(1))
+    if (length(urls)) cat(paste0("[", labels, "](", urls, ")", collapse = " · "), ".", sep = "")
     cat("\n\n")
   } else if (!is.null(record$data_source$provider)) cat("Data: ", record$data_source$provider, ".\n\n", sep = "")
   report_raw(html = "</footer>", typst = "]")
@@ -1233,8 +1449,7 @@ render_saved_report <- function(root, job, folder) {
     if (!all(file.exists(images))) stop("Typst source references a missing retained figure")
   }
   artifacts <- unique(c(required, markdown, figures, "report-html.log", "report-typst.log",
-                        "report-view.R", if (!formal) "report-job.txt",
-                        if (file.exists("report-watermark.svg")) "report-watermark.svg"))
+                        "report-view.R", if (!formal) "report-job.txt"))
   hashes <- setNames(lapply(artifacts, sha256), artifacts)
   receipt <- list(engine = "Quarto", version = version, calculation = "R", quarto_executed = TRUE,
     source = source_relative, presentation_source = source_relative, execution_engine = "knitr",
