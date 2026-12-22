@@ -1526,7 +1526,7 @@ report_full_view <- function(job, result, record) {
         report_number(100 * assumptions$growth_cv),
         "%, index CV ", report_number(100 * assumptions$observation_cv), "%)") else "",
       ". The ", report_words(length(models)), " cases and ", report_words(length(assumptions$scenarios %||% list())),
-      " growth scenarios are not weighted by how likely they are, so the percentages of trials are not probabilities. ",
+      " growth scenarios are not weighted by how likely they are, so the percentages of trials are not calibrated probabilities. ",
       "The results say nothing about the status of the stock.")
   }
   report_inputs(record)
