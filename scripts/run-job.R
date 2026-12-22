@@ -7,12 +7,12 @@ if (!nzchar(context_path) || !file.exists(context_path)) stop("CONTEXT must be a
 if (!nzchar(output)) stop("OUT is required")
 context <- read_json(context_path)
 if (!identical(context$key, key)) stop("CONTEXT key differs from JOB")
-# Source only the component's declared closure, never caller-supplied host paths.
+# Source only the files SOURCE.json declares, dependencies first, never caller-supplied paths.
 environment <- new.env(parent = globalenv())
-source("R/common.R", local = environment)
-component <- read_json("SOURCE.json")$library$path
-if (file.exists("R/assessment-recurrence.R")) source("R/assessment-recurrence.R", local = environment)
-source(component, local = environment)
+declared <- read_json("SOURCE.json")
+for (path in c(vapply(declared$dependencies, `[[`, character(1), "path"), declared$library$path)) {
+  source(path, local = environment)
+}
 source(file.path("jobs", key, "run.R"), local = environment)
 if (!is.function(environment$calculate)) stop("Job must define calculate(context)")
 result <- environment$calculate(context)

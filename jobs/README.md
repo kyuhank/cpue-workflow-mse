@@ -1,55 +1,58 @@
 # Run and inspect a job
 
-Each `jobs/<job>/run.R` defines `calculate(context)`. The shared calculation library
-lives in `R/`; the R adapter supplies the local helper closure. Job READMEs describe
-the scientific inputs and settings.
+Each `jobs/<job>/run.R` defines `calculate(context)` and returns the job's
+result as a named list. The job guides say what each job reads and which
+settings it uses.
 
 ```sh
 make runtime JOB=mse_prepare
-make run JOB=mse_prepare CONTEXT="$PWD/examples/context.json" OUT=/absolute/new-result
+make run JOB=mse_prepare CONTEXT="$PWD/examples/context.json" OUT=/absolute/new-folder
 ```
 
-The host requires R with jsonlite, Make and Docker. The image supplies R packages
-and Quarto. A context contains `key` (equal to JOB), `settings`, `job_settings`,
-`run_id` and `parents`: a named object mapping upstream job keys to their
-saved numerical results. Submission/QC also receive `source`; extraction receives
-`extracted` with the saved SQL and selected rows. The coordinator owns the SQLite
-snapshot and queries. The adapter reads only this repository's declared R sources.
+## The context
 
-`runtime.json` sets an immutable default image, platform and package page.
-A named `jobs` entry can override those fields for one job, for example:
+A context is a JSON file with `key` (the job name), `settings`,
+`job_settings`, `run_id` and `parents`: the saved results of the upstream jobs,
+named by job. Submission and quality check also receive `source`; extract
+receives `extracted`, the saved SQL and the rows it selected. The coordinator
+owns the SQLite snapshot and runs the queries; the jobs here only read the
+context.
+
+## The image
+
+`runtime.json` gives the default image (pinned by digest), its platform and its
+package page. An entry under `jobs` changes the image for one job:
 
 ```json
 {"jobs": {"mse_prepare": {"image": "registry.example/project@sha256:<64 hex digits>"}}}
 ```
 
-Use a real published digest and compatible platform; this fragment illustrates
-the mapping shape. An explicit local image config ID (`sha256:<64 hex digits>`)
-is also accepted; it is recorded as a local config, never a published manifest.
-`make runtime` emits only the selected effective binding.
-`make run` inspects the actual image and calls `make inside-job` with read-only source
-and one writable I/O directory. By default it retrieves a missing image and
-disables job networking. `PULL=never` prohibits retrieval; `TIMEOUT=300` bounds each
-Docker command. For restored offline images without a RepoDigest, supply
-`RUNTIME=/absolute/runtime-identity.json` with the preserved image ID and ordered layers.
+A local image ID (`sha256:<64 hex digits>`) is also accepted and recorded as
+local. `make runtime` prints the image a job will use.
 
-The result directory contains `response.json = {result,effects}`,
+`make run` checks the image, then calls `make inside-job` in a container with
+the source read-only, one writable output folder and no network. It pulls a
+missing image unless `PULL=never`; `TIMEOUT=300` limits each Docker command. An
+image restored from an offline copy has no registry digest: pass
+`RUNTIME=/absolute/runtime-identity.json` with its saved image ID and layers.
+
+The output folder then holds `response.json` (`result` and `effects`),
 `context.json`, `runtime-selected.json`, `runtime-identity.json`,
-`runtime-info.json`, `execution.json` and command logs. Choose a new result
-directory for each invocation. The workflow coordinator separately records input
-lineage and producing run IDs.
+`runtime-info.json`, `execution.json` and the logs. Use a new folder for each
+run. The coordinator keeps the input checksums and run IDs.
 
-To render, place `report-data.json = {result,record}` in a writable report directory,
-then invoke the following inside the selected image with this repository as the
-working directory:
+## Reports
+
+To render a report from a saved result, put `report-data.json`
+(`result` and `record`) in a writable folder and run, inside the image and from
+the repository root:
 
 ```sh
 make render JOB=mse_prepare REPORT_DIR=/io
 ```
 
-This reads saved values and never calls the calculation entry point. It preserves
-`report.html`, a genuine Quarto/Typst `report.pdf`, QMD, JSON, Typst, plot assets and
-`rendering.json` with observed rendering software and artifact checksums. The three
-formal reports retain their component-owned `jobs/*_report/report.qmd` sources.
-`make info JOB=<job>` inside the image emits actual R/package/Quarto versions.
-
+This reads saved values only; it never calls `calculate()`. It writes
+`report.html`, `report.pdf` (Quarto and Typst), the Quarto and Typst sources,
+the plots and `rendering.json` with the software versions and file checksums.
+`make info JOB=<job>` inside the image prints the R, package and Quarto
+versions.
