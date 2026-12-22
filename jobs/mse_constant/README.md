@@ -1,6 +1,6 @@
 # Constant catch (`mse_constant`)
 
-Test fixed advice equal to recent mean catch in the common seeded Schaefer management trials.
+Test fixed advice equal to recent mean catch in the common seeded Schaefer MSE simulations.
 
 **Path:** Shared trials → fixed annual catch → catch and biomass outcomes.
 

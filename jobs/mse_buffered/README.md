@@ -1,6 +1,6 @@
 # Buffered rule (`mse_buffered`)
 
-Test index-based catch steps with the selected buffer and a 15% annual advice-change limit in the common seeded Schaefer management trials.
+Test index-based catch steps with the selected buffer and a 15% annual advice-change limit in the common seeded Schaefer MSE simulations.
 
 **Path:** Shared trials → buffered catch target → catch and biomass outcomes.
 
