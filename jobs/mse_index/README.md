@@ -1,6 +1,6 @@
 # Index rule (`mse_index`)
 
-Test advice proportional to the three-year mean observed abundance index in the common seeded Schaefer management trials.
+Test advice proportional to the three-year mean observed abundance index in the common seeded Schaefer MSE simulations.
 
 **Path:** Shared trials → index-based catch → catch and biomass outcomes.
 
