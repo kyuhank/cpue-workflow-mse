@@ -830,21 +830,21 @@ report_mse_tradeoff_table <- function(metrics, assumptions = list(), last_year =
       catch_change_percent = if (is.numeric(row$catch_change_percent))
         report_fixed(row$catch_change_percent, 1) else NULL,
       below = if (!is.numeric(below)) NULL else if (is.numeric(row$trials))
-        paste0(round(below * row$trials / 100), " (", report_fixed(below, 0), "%)") else paste0(report_fixed(below, 0), "%"),
+        paste0(report_fixed(below, 0), " (", round(below * row$trials / 100), " of ", row$trials, ")") else report_fixed(below, 0),
       final_B_over_K = if (is.numeric(row$final_B_over_K)) report_fixed(row$final_B_over_K) else NULL)
   })
   final <- if (is.null(last_year)) "Final B/K" else paste("B/K", last_year)
   if (length(unique(vapply(metrics, function(row) as.character(row$name %||% ""), character(1)))) == 1L &&
       !is.null(metrics[[1]]$scenario)) rows <- lapply(rows, function(row) { row$name <- NULL; row })
   columns <- c(scenario = "Growth", name = "Rule", mean_catch_t = "Mean catch (t)", catch_change_percent = "AAV (%)",
-    below = paste0("Trials below ", threshold), final_B_over_K = final)
+    below = paste0("Below ", threshold, " (%)"), final_B_over_K = final)
   columns <- columns[vapply(names(columns), function(field) any(vapply(rows, function(row) !is.null(row[[field]]),
     logical(1))), logical(1))]
   report_table(rows, columns, formatted = TRUE)
   report_caption(paste0("Mean catch: mean annual catch over trials. ",
     "AAV: average annual variation, the sum of absolute year-to-year catch changes (from the reference catch) ",
     "as % of total catch. ",
-    "Trials below ", threshold, ": trials with B/K below the limit (", threshold, ") in at least one year. ",
+    "Below ", threshold, ": % of trials (count in brackets) with B/K below the limit in at least one year. ",
     final, ": median", if (!is.null(last_year)) paste0(" at the end of ", last_year), "."))
 }
 
