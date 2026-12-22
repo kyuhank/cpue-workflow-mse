@@ -1,6 +1,6 @@
 # Host launcher: resolve one immutable image and run the component's own target.
 source("R/runtime.R")
-  main <- function() {
+main <- function() {
   key <- job_key()
   context <- Sys.getenv("CONTEXT")
   output <- Sys.getenv("OUT")
@@ -15,7 +15,8 @@ source("R/runtime.R")
   if (any(grepl("[,\n]", c(root, context, output)))) stop("Mount paths may not contain commas or newlines")
   if (file.exists(file.path(output, "response.json"))) stop("OUT already contains a response; choose a new directory")
   existing <- list.files(output, all.files = TRUE, no.. = TRUE)
-  if (length(setdiff(existing, if (identical(context, file.path(output, "context.json"))) "context.json" else character()))) {
+  if (length(setdiff(existing,
+                     if (identical(context, file.path(output, "context.json"))) "context.json" else character()))) {
     stop("OUT must be a new result directory")
   }
   request <- read_json(context)
@@ -58,11 +59,13 @@ source("R/runtime.R")
   }
   native <- jsonlite::fromJSON(paste(inspection$output, collapse = "\n"), simplifyVector = FALSE)[[1]]
   actual_platform <- paste(native$Os, native$Architecture, sep = "/")
-  if (!is.null(native$Variant) && nzchar(native$Variant)) actual_platform <- paste(actual_platform, native$Variant, sep = "/")
+  if (!is.null(native$Variant) && nzchar(native$Variant)) actual_platform <-
+    paste(actual_platform, native$Variant, sep = "/")
   if (!identical(actual_platform, selected$platform)) stop("Selected image platform differs from inspected platform")
   if (!grepl("^sha256:[0-9a-f]{64}$", native$Id)) stop("Docker returned an invalid image config ID")
   local_config <- startsWith(selected$image, "sha256:")
-  if (local_config && !identical(selected$image, native$Id)) stop("Local image config ID differs from the inspected image")
+  if (local_config && !identical(selected$image, native$Id))
+    stop("Local image config ID differs from the inspected image")
   if (!local_config && !selected$image %in% unlist(native$RepoDigests, use.names = FALSE)) {
     # Restored offline archives may have no RepoDigest. Require a preserved identity.
     expected <- preserved
