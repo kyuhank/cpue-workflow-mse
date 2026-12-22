@@ -269,15 +269,18 @@ report_checks <- function(record, items = character()) {
   report_p(report_upper_first(paste(parts, collapse = "; ")), ".")
 }
 
+# "Run 09 (round 1)" reads as "Run 09"; later rounds stay visible.
+report_run_label <- function(run_id) if (is.null(run_id)) NULL else sub("\\s*\\(round 1\\)$", "", run_id)
+
 report_inputs <- function(record) {
   inputs <- record$inputs
   if (!length(inputs)) return(invisible(NULL))
   items <- vapply(names(inputs), function(key) {
     input <- inputs[[key]]
     title <- if (is.null(input$title)) gsub("_", " ", key) else input$title
-    # "Run 09 (round 1)" reads as "Run 09"; later rounds stay visible as "Run 09, round 2".
+    # Inside the brackets "Run 09 (round 2)" reads as "Run 09, round 2".
     run <- if (is.null(input$run_id)) NULL else
-      sub("^(.*\\S)\\s*\\(([^()]*)\\)$", "\\1, \\2", sub("\\s*\\(round 1\\)$", "", input$run_id))
+      sub("^(.*\\S)\\s*\\(([^()]*)\\)$", "\\1, \\2", report_run_label(input$run_id))
     detail <- c(input$owner, run)
     if (length(detail)) paste0(title, " (", paste(detail, collapse = ", "), ")") else title
   }, character(1))
@@ -401,9 +404,10 @@ report_strata_by_year <- function(annual) {
   if (!length(annual) || is.null(annual[[1]]$strata)) return("")
   fished <- vapply(annual, function(row) sum(unlist(row$strata) > 0), numeric(1))
   years <- vapply(annual, function(row) row$year, numeric(1))
-  peak <- which.max(fished)
-  paste0(" The number of cell–quarter strata fished was ", fished[1], " in ", years[1], ", ",
-         fished[peak], " at its peak in ", years[peak], " and ", tail(fished, 1), " in ", tail(years, 1), ".")
+  peak <- which.max(fished); n <- length(fished)
+  paste0(" The number of cell–quarter strata fished was ", fished[1], " in ", years[1],
+         if (peak > 1L && peak < n) paste0(", ", fished[peak], " at its peak in ", years[peak], ",") else "",
+         " and ", fished[n], " in ", years[n], ".")
 }
 
 # The extract keeps a fixed set of strata; say which, and whether each has records in every year.
@@ -487,16 +491,17 @@ report_trend <- function(rows, field = "index") {
   years <- vapply(rows, function(row) row$year, numeric(1))
   n <- length(values); low <- which.min(values)
   change <- 100 * (values[n] / values[n - 1L] - 1)
-  paste0("The index is lowest in ", years[low], " (", report_fixed(values[low]), ") and ",
-         report_fixed(values[n]), " in ", years[n], ", ", if (change >= 0) "up " else "down ",
-         report_number(round(abs(change))), "% on ", years[n - 1L], ".")
+  last <- paste0(report_fixed(values[n]), " in ", years[n], ", ", if (change >= 0) "up " else "down ",
+                 report_number(round(abs(change))), "% on ", years[n - 1L])
+  if (low == n) paste0("The index is lowest in its last year: ", last, ".") else
+    paste0("The index is lowest in ", years[low], " (", report_fixed(values[low]), ") and ", last, ".")
 }
 
 # Definition of the dispersion column, given once under the table that shows it.
 report_dispersion_note <- function(values) {
   if (!length(unlist(values))) return(invisible(NULL))
-  report_caption(paste("Dispersion: Pearson chi-squared / residual degrees of freedom. Each record sums thousands of fish,",
-                       "so the counts vary far more than Poisson; the quasi-Poisson fit scales the variance by this factor."))
+  report_caption(paste("Dispersion: Pearson chi-squared / residual degrees of freedom; the quasi-Poisson fit scales",
+                       "the Poisson variance by this factor. Values far above 1 mean the counts vary much more than Poisson."))
 }
 
 report_cpue_view <- function(job, result, record) {
@@ -595,7 +600,8 @@ report_assessment_view <- function(job, result, record) {
     c("r (per year)", "K (t)", "MSY = rK/4 (t)",
       if (is.null(final$year)) "Final B/K" else paste0("B/K start ", final$year + 1),
       if (is.null(final$year)) "H/H_MSY" else paste0("H/H_MSY ", final$year), "Log-index SS")))
-  report_caption("H/H_MSY: harvest rate (catch / start-of-year biomass) divided by r/2. SS: sum of squared log residuals.")
+  report_caption(paste("B/K at the start of the year after the last catch, where the MSE starts.",
+    "H/H_MSY: harvest rate (catch / start-of-year biomass) divided by r/2. SS: sum of squared log residuals."))
   report_p(report_catch_over_msy(rows, msy), report_residual_runs(rows))
   details <- report_fit_checks(result)
   if (!identical(report_fit_status(result), "Pass") && !is.null(result$balance_residual_t)) details <-
@@ -619,14 +625,20 @@ report_catch_over_msy <- function(rows, msy) {
   paste0("Catch was above MSY in ", above, " of ", length(rows), " years. ")
 }
 
-# Sign runs of the log residuals: far fewer runs than about n/2 means the model
-# misses a pattern in the index rather than random noise.
+# Sign runs of the log residuals (Wald-Wolfowitz runs test): more than two standard
+# deviations below the expected number of runs means the fit misses a pattern in the index.
 report_residual_runs <- function(rows) {
   residuals <- vapply(rows, function(row) if (is.numeric(row$log_residual)) row$log_residual else NA_real_, numeric(1))
   if (length(residuals) < 4L || anyNA(residuals)) return("")
-  runs <- length(rle(sign(residuals))$lengths)
-  paste0("The log residuals form ", runs, " runs of the same sign in ", length(residuals), " years",
-    if (runs < length(residuals) / 2) ", fewer than random noise would give, so the fit misses part of the index pattern" else "",
+  signs <- sign(residuals[residuals != 0])
+  runs <- length(rle(signs)$lengths)
+  positive <- sum(signs > 0); negative <- sum(signs < 0); n <- positive + negative
+  expected <- 2 * positive * negative / n + 1
+  sd <- sqrt(2 * positive * negative * (2 * positive * negative - n) / (n^2 * (n - 1)))
+  few <- is.finite(sd) && sd > 0 && runs < expected - 2 * sd
+  paste0("The log residuals form ", runs, " runs of the same sign in ", length(residuals), " years (about ",
+    round(expected), " expected if random)",
+    if (few) ", so the fit misses part of the index pattern" else "",
     "; the ", rows[[length(rows)]]$year, " residual is ", sprintf("%+.2f", tail(residuals, 1)), ".")
 }
 
@@ -818,7 +830,7 @@ report_mse_tradeoff_table <- function(metrics, assumptions = list(), last_year =
       catch_change_percent = if (is.numeric(row$catch_change_percent))
         report_fixed(row$catch_change_percent, 1) else NULL,
       below = if (!is.numeric(below)) NULL else if (is.numeric(row$trials))
-        paste0(round(below * row$trials / 100), " (", report_fixed(below, 0), "%)") else report_fixed(below, 0),
+        paste0(round(below * row$trials / 100), " (", report_fixed(below, 0), "%)") else paste0(report_fixed(below, 0), "%"),
       final_B_over_K = if (is.numeric(row$final_B_over_K)) report_fixed(row$final_B_over_K) else NULL)
   })
   final <- if (is.null(last_year)) "Final B/K" else paste("B/K", last_year)
@@ -1131,7 +1143,7 @@ report_growth_information <- function(pairs) {
   paste0(" The sum of squares hardly changes with r (",
     paste(vapply(seq_along(pairs), function(i) paste0(report_fixed(ss[[i]][1], 3), " against ",
       report_fixed(ss[[i]][2], 3), " for index ", pairs[[i]]$letter), character(1)), collapse = "; "),
-    "), so the index does not inform r: the change in K is the trade-off between r and K, and MSY changes by only ",
+    "), so the fit cannot tell these values of r apart: the change in K is the trade-off between r and K, and MSY changes by ",
     report_list(paste0(report_fixed(msy_change, 1), "%")), ".")
 }
 
@@ -1218,6 +1230,8 @@ report_mse_findings <- function(metrics, series, models, assumptions, scenarios 
       " less mean catch than ", report_lower_first(names[most])) else "",
     if (!anyNA(final_catch[others])) paste0("; median catch in ", last_year %||% "the final year", " is ",
       report_list(vapply(final_catch[others], report_tonnes, character(1)))) else "", ".") else ""
+  split <- report_mse_scenario_findings(scenarios, names, models, assumptions, last_year)
+  if (length(split)) { first <- split[1]; second <- split[2] }
   index <- match("index", keys); buffered <- match("buffered", keys)
   by_scenario <- report_mse_steadiness(scenarios)
   third <- if (nzchar(by_scenario)) by_scenario else if (!is.na(index) && !is.na(buffered) && !anyNA(change[c(index, buffered)])) {
@@ -1232,6 +1246,45 @@ report_mse_findings <- function(metrics, series, models, assumptions, scenarios 
       " (change ", report_fixed(change[buffered], 1), "% against ", report_fixed(change[index], 1), "%).")
   } else ""
   c(first, second, third)
+}
+
+# What the scenario-split table shows, in words: which rules take B/K below the limit
+# in which scenario, and the catch given up for it. Empty when no scenario metrics are saved.
+report_mse_scenario_findings <- function(scenarios, rule_names, models, assumptions, last_year = NULL) {
+  scenarios <- Filter(function(scenario) length(scenario$metrics), scenarios %||% list())
+  if (length(scenarios) < 2L || length(rule_names) < 2L) return(character())
+  labels <- vapply(scenarios, function(s) report_lower_first(as.character(s$name %||% s$key)), character(1))
+  value <- function(name, field) vapply(scenarios, function(scenario) {
+    rows <- Filter(function(row) identical(row$name, name), scenario$metrics)
+    if (length(rows) && is.numeric(rows[[1]][[field]])) rows[[1]][[field]] else NA_real_
+  }, numeric(1))
+  breaches <- lapply(rule_names, function(name) round(value(name, "below_threshold_percent") * value(name, "trials") / 100))
+  trials <- value(rule_names[1], "trials")
+  if (anyNA(unlist(breaches)) || anyNA(trials)) return(character())
+  threshold <- report_mse_limit(assumptions)
+  # "Index rule" reads as "the index rule" inside a sentence; other names stand alone.
+  in_text <- function(name) paste0(if (grepl(" rule$", name)) "the " else "", report_lower_first(name))
+  breach_text <- vapply(seq_along(rule_names), function(i) {
+    counts <- breaches[[i]]
+    if (all(counts == 0)) return(paste(in_text(rule_names[i]), "in none"))
+    where <- which(counts > 0)
+    paste0(in_text(rule_names[i]), " in ", paste(paste0(counts[where], " of ", trials[where], " trials with ",
+                                                         labels[where]), collapse = " and "))
+  }, character(1))
+  catches <- unlist(lapply(models, `[[`, "reference_catch_t")); msy <- vapply(models, report_msy, numeric(1))
+  above <- length(catches) && !anyNA(msy) && length(unique(round(catches))) == 1L && all(catches[1] > msy)
+  first <- paste0(if (above) paste0("The reference catch (", report_tonnes(catches[1]), ") is above MSY in all ",
+                                    report_words(length(msy)), " cases. ") else "",
+                  "B/K falls below ", threshold, " under ", paste(breach_text, collapse = "; "), ".")
+  # Catch given up by the rule with the fewest breaches, against the next safest.
+  safety <- order(vapply(breaches, sum, numeric(1)), -vapply(rule_names, function(name)
+    mean(value(name, "mean_catch_t")), numeric(1)))
+  safest <- safety[1]; next_safest <- safety[2]
+  loss <- 100 * (1 - value(rule_names[safest], "mean_catch_t") / value(rule_names[next_safest], "mean_catch_t"))
+  second <- if (all(is.finite(loss)) && all(loss > 0)) paste0(report_upper_first(in_text(rule_names[safest])),
+    " gives up ", report_list(paste0(round(loss), "%")), " of the mean catch of ", in_text(rule_names[next_safest]),
+    " (", paste(labels, collapse = "; "), ").") else ""
+  c(first, second)
 }
 
 # Which of the index and buffered rules gives steadier catches (lower AAV), scenario by scenario.
@@ -1278,7 +1331,8 @@ report_summary_view <- function(job, result, record) {
     report_assessment_figures(result)
     report_caption("Left: B/K for each case. Right: difference in B/K from case A1.")
     report_assessment_table(result)
-    report_caption("MSY = rK/4 for the Schaefer model. Last column: change in K from case A1.")
+    report_caption(paste("MSY = rK/4 for the Schaefer model. B/K before the last year's catch; the fit notes give it",
+                         "after that catch. Last column: change in K from case A1."))
     report_p(paste(report_assessment_effects(result), collapse = " "))
     report_checks(record, report_assessment_checks(result))
     report_next("All four fits go to the MSE as operating models.")
@@ -1416,9 +1470,11 @@ report_full_view <- function(job, result, record) {
     report_assessment_table(result, relative = FALSE)
     report_checks(record, check)
     report_section("4 Limitations")
-    report_p("This is a teaching model, and B/K is relative to the biomass in ", first_year %||% "the first year",
-             ", not to unfished biomass. ",
-      "The index does not inform r, so r is fixed. The four cases are a sensitivity analysis, not an uncertainty interval. ",
+    report_p("This is a teaching model. Biomass in ", first_year %||% "the first year",
+             " is assumed equal to K, so B/K is relative to that year's biomass rather than a known unfished level. ",
+      "Growth r is fixed, not estimated", if (any(grepl("cannot tell these values of r apart",
+        report_assessment_effects(result), fixed = TRUE))) ", and the fit cannot distinguish the two values tried" else "",
+      ". The four cases are a sensitivity analysis, not an uncertainty interval. ",
       "This is not the South Pacific albacore assessment (Teears et al. 2024, WCPFC-SC20-2024/SA-WP-02) and says nothing about the status of the stock.")
     report_section("5 Handed to the MSE")
     report_p("For each case, r, K, q and the biomass after the last catch. ",
@@ -1469,7 +1525,8 @@ report_full_view <- function(job, result, record) {
       if (!is.null(assumptions$growth_cv) && !is.null(assumptions$observation_cv)) paste0(" (growth CV ",
         report_number(100 * assumptions$growth_cv),
         "%, index CV ", report_number(100 * assumptions$observation_cv), "%)") else "",
-      ". The four cases and the two growth scenarios are not weighted by how likely they are, so the percentages of trials are not probabilities. ",
+      ". The ", report_words(length(models)), " cases and ", report_words(length(assumptions$scenarios %||% list())),
+      " growth scenarios are not weighted by how likely they are, so the percentages of trials are not probabilities. ",
       "The results say nothing about the status of the stock.")
   }
   report_inputs(record)
